@@ -63,7 +63,39 @@ def generate_invoice_audit_pdf_bytes(
     audit: dict[str, Any] | None,
     plant_info: dict[str, Any] | None = None,
 ) -> bytes:
-    """Genera el PDF en memoria del informe de auditoría CREG 174 de una factura."""
+    """
+    Genera el PDF exacto del informe de auditoría CREG 174 renderizando el HTML oficial
+    de `invoice_report.generate_invoice_audit_html` vía Chromium (Playwright),
+    con respaldo automático en `fpdf2` si no hay navegador disponible.
+    """
+    try:
+        from playwright.sync_api import sync_playwright
+        import invoice_report
+
+        html = invoice_report.generate_invoice_audit_html(inv, audit or {}, plant_info or {})
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            try:
+                page = browser.new_page()
+                page.set_content(html, wait_until="load")
+                page.emulate_media(media="print")
+                return page.pdf(
+                    format="A4",
+                    print_background=True,
+                    margin={"top": "10mm", "bottom": "10mm", "left": "10mm", "right": "10mm"},
+                )
+            finally:
+                browser.close()
+    except Exception:
+        return _generate_fpdf_fallback(inv, audit, plant_info)
+
+
+def _generate_fpdf_fallback(
+    inv: dict[str, Any],
+    audit: dict[str, Any] | None,
+    plant_info: dict[str, Any] | None = None,
+) -> bytes:
+    """Respaldo liviano en `fpdf2` si Chromium/Playwright no está instalado."""
     pdf = _SolgerPDF()
     pdf.set_auto_page_break(auto=True, margin=18)
     pdf.add_page()

@@ -24,7 +24,8 @@ jobs:
 
       - name: Instalar dependencias
         run: |
-          uv pip install --system -r requirements.txt cachetools fpdf2
+          uv pip install --system -r requirements.txt cachetools fpdf2 playwright
+          playwright install chromium
 
       - name: Procesar facturas nuevas desde Gmail
         env:
