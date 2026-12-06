@@ -1,0 +1,41 @@
+name: Ingesta Automática de Facturas (Gmail IMAP)
+
+on:
+  schedule:
+    # Revisa la bandeja de facturas cada 2 horas todos los días
+    - cron: '15 */2 * * *'
+  workflow_dispatch:
+
+jobs:
+  ingest-invoices:
+    name: Leer PDF/ZIP de Gmail y Auditar CREG 174
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout del repositorio SOLGER
+        uses: actions/checkout@v4
+
+      - name: Configurar Python 3.11 + uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: '3.11'
+          enable-cache: true
+
+      - name: Instalar dependencias
+        run: |
+          uv pip install --system -r requirements.txt cachetools
+
+      - name: Procesar facturas nuevas desde Gmail
+        env:
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          FUSIONSOLAR_BASE_URL: ${{ secrets.FUSIONSOLAR_BASE_URL }}
+          FUSIONSOLAR_USERNAME: ${{ secrets.FUSIONSOLAR_USERNAME }}
+          FUSIONSOLAR_PASSWORD: ${{ secrets.FUSIONSOLAR_PASSWORD }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.VITE_SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          python backend/gmail_invoice_ingest.py

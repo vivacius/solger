@@ -95,3 +95,20 @@ def test_creg174_in_plant_and_executive_reports():
     assert "CREG 174 Portafolio (Hoy):" in exec_html
     assert "Exc. Tipo 1" in exec_html
     assert "Exc. Tipo 2" in exec_html
+
+
+def test_gmail_extract_pdfs_from_pdf_and_zip():
+    import io
+    import zipfile
+    import gmail_invoice_ingest as gii
+
+    direct = gii.extract_pdfs_from_attachment("factura_dic.pdf", b"%PDF-1.4 test")
+    assert len(direct) == 1 and direct[0][0] == "factura_dic.pdf"
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("celsia_ene.pdf", b"%PDF-1.4 zip-content")
+        zf.writestr("nota.txt", b"ignorar")
+    from_zip = gii.extract_pdfs_from_attachment("facturas.zip", buf.getvalue())
+    assert len(from_zip) == 1
+    assert from_zip[0] == ("celsia_ene.pdf", b"%PDF-1.4 zip-content")
