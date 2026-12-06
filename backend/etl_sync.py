@@ -12,7 +12,7 @@ from __future__ import annotations
 import os
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 import requests
 from dotenv import load_dotenv
 
@@ -73,29 +73,60 @@ def run_hourly_etl_and_alerts() -> dict:
             except Exception as exc:
                 print(f"[ETL SOLGER] Error guardando KPI de hoy para {pcode}: {exc}")
 
-    # 2. Sincronizar histórico del mes actual máximo cada 6 horas (ahorra llamadas 407 en ciclos de 15m)
-    _, month_backfill_fresh = supabase_store.get_kv_cache("etl_last_monthly_backfill", max_age_sec=21600)
-    if not month_backfill_fresh:
-        current_ym = now_cot.strftime("%Y%m")
-        backfill_ok = True
-        for idx, p in enumerate(plants):
-            pcode = p.get("plantCode")
-            if not pcode:
+    # 2. Auto-curación gradual de histórico (mes actual y mes anterior): máximo 4 consultas por ciclo para evitar 407
+    try:
+        import calendar
+        prev_dt = (now_cot.replace(day=1) - timedelta(days=1))
+        curr_ym = now_cot.strftime("%Y%m")
+        prev_ym = prev_dt.strftime("%Y%m")
+        prev_days_expected = max(1, calendar.monthrange(prev_dt.year, prev_dt.month)[1] - 2)
+        curr_days_expected = max(1, now_cot.day - 1)
+
+        uuid_map = supabase_store._ensure_plant_uuids()
+        id_to_code = {v: k for k, v in uuid_map.items()}
+        since_str = prev_dt.replace(day=1).strftime("%Y-%m-%d")
+        base_url = f"{supabase_store.settings.SUPABASE_URL}/rest/v1"
+        r_hist = requests.get(
+            f"{base_url}/kpi_diario?fecha=gte.{since_str}&select=planta_id,fecha",
+            headers=supabase_store._headers(),
+            timeout=12,
+        )
+        counts_by_ym: dict[tuple[str, str], int] = {}
+        if r_hist.status_code == 200:
+            for row in r_hist.json():
+                pc = id_to_code.get(row.get("planta_id"))
+                ym_row = str(row.get("fecha", ""))[:7].replace("-", "")
+                if pc and ym_row:
+                    counts_by_ym[(pc, ym_row)] = counts_by_ym.get((pc, ym_row), 0) + 1
+
+        missing_pairs: list[tuple[int, str, str]] = []
+        for p in plants:
+            pc = p.get("plantCode")
+            if not pc:
                 continue
+            c_curr = counts_by_ym.get((pc, curr_ym), 0)
+            c_prev = counts_by_ym.get((pc, prev_ym), 0)
+            if c_curr < curr_days_expected:
+                missing_pairs.append((c_curr, pc, curr_ym))
+            if c_prev < prev_days_expected:
+                missing_pairs.append((c_prev, pc, prev_ym))
+
+        missing_pairs.sort(key=lambda x: x[0])
+        for idx, (_, pc, ym) in enumerate(missing_pairs[:4]):
             try:
-                m_data = fusion_client.get_station_kpi_month(pcode, current_ym)
+                m_data = fusion_client.get_station_kpi_month(pc, ym)
                 raw_rows = m_data.get("data") or []
                 if raw_rows:
-                    supabase_store.upsert_monthly_kpi_to_supabase(pcode, raw_rows)
+                    supabase_store.upsert_monthly_kpi_to_supabase(pc, raw_rows)
+                    print(f"[ETL SOLGER] Histórico recuperado {pc} ({ym}): {len(raw_rows)} días")
             except Exception as exc:
-                print(f"[ETL SOLGER] Aviso en mes actual {pcode}: {exc}")
+                print(f"[ETL SOLGER] Aviso histórico {pc} ({ym}): {exc}")
                 if "407" in str(exc):
-                    backfill_ok = False
                     break
-            if idx < len(plants) - 1:
-                time.sleep(3.0)
-        if backfill_ok:
-            supabase_store.set_kv_cache("etl_last_monthly_backfill", {"ts": now_cot.isoformat()})
+            if idx < min(4, len(missing_pairs)) - 1:
+                time.sleep(4.0)
+    except Exception as exc:
+        print(f"[ETL SOLGER] Aviso en auto-curación histórica: {exc}")
 
     # 3. Actualizar resumen de strings PV + cache por planta en Supabase
     try:
