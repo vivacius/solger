@@ -21,15 +21,16 @@ jobs:
       - name: Checkout del repositorio SOLGER
         uses: actions/checkout@v4
 
-      - name: Configurar Python 3.11 + uv
-        uses: astral-sh/setup-uv@v5
+      - name: Configurar Python 3.11
+        uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-          enable-cache: true
+          cache: 'pip'
+          cache-dependency-path: requirements.txt
 
       - name: Instalar dependencias de Backend y Analytics
         run: |
-          uv pip install --system -r requirements.txt matplotlib numpy cachetools
+          pip install -r requirements.txt matplotlib numpy cachetools
 
       - name: Generar Reporte Ejecutivo + Plantas y Enviar por Telegram
         env:
