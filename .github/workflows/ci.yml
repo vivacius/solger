@@ -14,18 +14,15 @@ jobs:
       - name: Checkout del repositorio
         uses: actions/checkout@v4
 
-      - name: Configurar Python 3.11
-        uses: actions/setup-python@v5
+      - name: Configurar Python 3.11 + uv
+        uses: astral-sh/setup-uv@v5
         with:
           python-version: '3.11'
-          cache: 'pip'
-          cache-dependency-path: requirements.txt
+          enable-cache: true
 
       - name: Instalar dependencias de backend y pytest
         run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          pip install pytest httpx cachetools
+          uv pip install --system -r requirements.txt pytest httpx cachetools
 
       - name: Verificar sintaxis Python
         run: |

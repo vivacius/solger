@@ -18,15 +18,15 @@ jobs:
       - name: Checkout del repositorio SOLGER
         uses: actions/checkout@v4
 
-      - name: Configurar Python 3.11
-        uses: actions/setup-python@v5
+      - name: Configurar Python 3.11 + uv
+        uses: astral-sh/setup-uv@v5
         with:
           python-version: '3.11'
-          cache: 'pip'
+          enable-cache: true
 
       - name: Instalar dependencias
         run: |
-          pip install -r requirements.txt
+          uv pip install --system -r requirements.txt cachetools
 
       - name: Ejecutar ETL y Verificación de Ventana Solar
         env:
