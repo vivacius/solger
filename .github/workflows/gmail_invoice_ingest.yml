@@ -24,7 +24,7 @@ jobs:
 
       - name: Instalar dependencias
         run: |
-          uv pip install --system -r requirements.txt cachetools
+          uv pip install --system -r requirements.txt cachetools fpdf2
 
       - name: Procesar facturas nuevas desde Gmail
         env:

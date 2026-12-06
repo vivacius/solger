@@ -16,9 +16,14 @@ import email
 import imaplib
 import io
 import os
+import smtplib
 import sys
 import zipfile
 from email.header import decode_header
+from email.mime.application import MIMEApplication
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
+from email.utils import parseaddr
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +37,7 @@ if str(BACKEND_DIR) not in sys.path:
 load_dotenv(override=True)
 
 import celsia_parser  # noqa: E402
+import invoice_pdf  # noqa: E402
 import invoice_store  # noqa: E402
 import main as backend_main  # noqa: E402
 import supabase_store  # noqa: E402
@@ -153,6 +159,7 @@ def process_pdf_bytes(
     inv = res.get("invoice") or {}
     existing_invoices.append(inv)
     audit = inv.get("audit") or {}
+    plant_info = next((x for x in plants if x.get("plantCode") == pcode), None)
     return {
         "status": "audited",
         "filename": filename,
@@ -160,7 +167,96 @@ def process_pdf_bytes(
         "period": period,
         "sobrecosto_cop": float(audit.get("sobrecosto_cop") or inv.get("difference_cop") or 0.0),
         "total_pagar_cop": float(inv.get("total_pagar_cop") or inv.get("total_cop") or 0.0),
+        "invoice": inv,
+        "audit": audit,
+        "plant_info": plant_info,
     }
+
+
+def send_postventa_reply_email(
+    gmail_user: str,
+    gmail_pass: str,
+    sender_addr: str,
+    orig_subject: str,
+    orig_msg_id: str,
+    audit_out: dict[str, Any],
+) -> bool:
+    """
+    Envía correo de Post-Venta + PDF de auditoría CREG 174 adjunto vía SMTP Gmail.
+    Modo semi-automático (`GMAIL_REPLY_MODE=internal`, por defecto): envía borrador listo para
+    reenviar a `GMAIL_REVIEW_TO` (o al mismo `GMAIL_USER`), sin responder directo al cliente aún.
+    """
+    reply_mode = os.getenv("GMAIL_REPLY_MODE", "internal").strip().lower()
+    if reply_mode == "off":
+        return False
+
+    inv = audit_out.get("invoice") or {}
+    audit = audit_out.get("audit") or {}
+    plant_info = audit_out.get("plant_info")
+    pname = audit_out.get("plant_name") or "Planta Solar"
+    period = audit_out.get("period") or ""
+    sobrecosto = float(audit_out.get("sobrecosto_cop") or 0.0)
+    client_name = inv.get("client_name") or pname
+
+    # Si está en modo cliente pero hay sobrecosto alto, escalar primero a revisión interna
+    use_internal = (reply_mode != "client") or (sobrecosto > 50000) or not sender_addr
+    to_addr = os.getenv("GMAIL_REVIEW_TO", "").strip() or gmail_user if use_internal else sender_addr
+
+    gen_kwh = float(audit.get("gen_fusion") or 0.0)
+    self_kwh = float(audit.get("self_fusion") or 0.0)
+    exc_celsia = float(audit.get("exc_celsia") or inv.get("exc_celsia") or 0.0)
+    cu_rate = float(audit.get("cu_rate") or inv.get("cu_rate") or 0.0)
+    c_rate = float(audit.get("c_rate") or inv.get("c_rate") or 0.0)
+    ahorro_est = self_kwh * cu_rate + exc_celsia * max(0.0, cu_rate - c_rate)
+
+    prefix = f"[BORRADOR POST-VENTA -> {sender_addr or 'cliente'}] " if use_internal else "Re: "
+    subject = f"{prefix}{orig_subject or f'Informe Post-Venta SOLGER — {pname} ({period})'}"
+
+    status_block = (
+        f"<p style='color:#B91C1C;font-weight:700;'>⚠️ Alerta de revisión CREG 174: detectamos una diferencia estimada de +${sobrecosto:,.0f} COP frente a la telemetría de su planta. Nuestro equipo revisará el detalle para gestionar la reclamación ante el operador.</p>"
+        if sobrecosto > 50000
+        else "<p style='color:#15803D;font-weight:700;'>✅ Validación CREG 174 conforme: los consumos y excedentes facturados coinciden con la operación de su sistema solar.</p>"
+    )
+
+    body_html = f"""
+    <div style="font-family:Segoe UI,Arial,sans-serif;color:#1E293B;max-width:640px;line-height:1.55;">
+      <p>Hola <strong>{client_name}</strong>,</p>
+      <p>Recibimos su factura del periodo <strong>{period}</strong> para la planta <strong>{pname}</strong> y completamos la auditoría automática de nuestro equipo de <strong>Post-Venta y O&amp;M SOLGER</strong>.</p>
+      {status_block}
+      <table style="border-collapse:collapse;width:100%;margin:14px 0;font-size:13px;">
+        <tr><td style="padding:6px 10px;border:1px solid #E2E8F0;background:#F8FAFC;">Generación solar medida</td><td style="padding:6px 10px;border:1px solid #E2E8F0;text-align:right;"><strong>{gen_kwh:,.1f} kWh</strong></td></tr>
+        <tr><td style="padding:6px 10px;border:1px solid #E2E8F0;background:#F8FAFC;">Autoconsumo directo</td><td style="padding:6px 10px;border:1px solid #E2E8F0;text-align:right;"><strong>{self_kwh:,.1f} kWh</strong></td></tr>
+        <tr><td style="padding:6px 10px;border:1px solid #E2E8F0;background:#F8FAFC;">Excedentes reconocidos</td><td style="padding:6px 10px;border:1px solid #E2E8F0;text-align:right;"><strong>{exc_celsia:,.1f} kWh</strong></td></tr>
+        <tr><td style="padding:6px 10px;border:1px solid #E2E8F0;background:#F8FAFC;">Ahorro solar estimado</td><td style="padding:6px 10px;border:1px solid #E2E8F0;text-align:right;color:#15803D;"><strong>${ahorro_est:,.0f} COP</strong></td></tr>
+      </table>
+      <p>Adjunto encontrará el <strong>Informe PDF de Auditoría CREG 174</strong> con el desglose completo.</p>
+      <p>Cordialmente,<br/><strong>Equipo de Ingeniería y Post-Venta — SOLGER Gestión Solar</strong></p>
+    </div>
+    """
+
+    pdf_bytes = invoice_pdf.generate_invoice_audit_pdf_bytes(inv, audit, plant_info)
+    msg = MIMEMultipart()
+    msg["From"] = gmail_user
+    msg["To"] = to_addr
+    msg["Subject"] = subject
+    if not use_internal and orig_msg_id:
+        msg["In-Reply-To"] = orig_msg_id
+        msg["References"] = orig_msg_id
+
+    msg.attach(MIMEText(body_html, "html", "utf-8"))
+    safe_pname = "".join(c if c.isalnum() or c in "-_" else "_" for c in pname)
+    pdf_part = MIMEApplication(pdf_bytes, _subtype="pdf")
+    pdf_part.add_header("Content-Disposition", "attachment", filename=f"SOLGER_PostVenta_{safe_pname}_{period}.pdf")
+    msg.attach(pdf_part)
+
+    try:
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=20) as smtp:
+            smtp.login(gmail_user, gmail_pass)
+            smtp.send_message(msg)
+        return True
+    except Exception as exc:
+        print(f"[GMAIL SOLGER] Error enviando respuesta post-venta: {exc}")
+        return False
 
 
 def _send_telegram(text: str) -> None:
@@ -243,9 +339,17 @@ def ingest_gmail_invoices() -> dict[str, Any]:
                 continue
 
             all_handled = True
+            orig_subject = _decode_mime_name(msg.get("Subject"))
+            _, sender_addr = parseaddr(msg.get("Reply-To") or msg.get("From") or "")
+            orig_msg_id = str(msg.get("Message-ID") or "").strip()
+
             for pdf_name, pdf_bytes in pdfs_found:
                 try:
                     out = process_pdf_bytes(pdf_name, pdf_bytes, existing_invoices, plants, account_map)
+                    if out["status"] == "audited":
+                        out["reply_sent"] = send_postventa_reply_email(
+                            gmail_user, gmail_pass, sender_addr, orig_subject, orig_msg_id, out
+                        )
                     results.append(out)
                     if out["status"] == "unmatched":
                         all_handled = False

@@ -112,3 +112,29 @@ def test_gmail_extract_pdfs_from_pdf_and_zip():
     from_zip = gii.extract_pdfs_from_attachment("facturas.zip", buf.getvalue())
     assert len(from_zip) == 1
     assert from_zip[0] == ("celsia_ene.pdf", b"%PDF-1.4 zip-content")
+
+
+def test_generate_invoice_audit_pdf_bytes():
+    import invoice_pdf
+
+    pdf_bytes = invoice_pdf.generate_invoice_audit_pdf_bytes(
+        {
+            "plant_name": "LA LECHERÍA",
+            "client_name": "PROCOA SAS",
+            "period": "2026-03",
+            "account_code": "9290482506",
+            "invoice_number": "CCCV11675091",
+            "total_pagar_cop": 2750290.0,
+        },
+        {
+            "gen_fusion": 4200.0,
+            "self_fusion": 2100.0,
+            "imp_celsia": 2952.91,
+            "exc_celsia": 2050.0,
+            "exc_fusion": 2100.0,
+            "cu_rate": 964.0,
+            "c_rate": 95.0,
+            "sobrecosto_cop": 0.0,
+        },
+    )
+    assert pdf_bytes.startswith(b"%PDF-") and len(pdf_bytes) > 1000
