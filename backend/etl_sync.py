@@ -32,6 +32,10 @@ import main as backend_main  # noqa: E402
 def run_hourly_etl_and_alerts() -> dict:
     now_cot = datetime.now(BOGOTA_TZ)
     print(f"[ETL SOLGER] Iniciando sincronización — {now_cot.strftime('%Y-%m-%d %H:%M:%S COT')}")
+    if not supabase_store.is_configured():
+        raise RuntimeError(
+            "Supabase no está configurado (faltan VITE_SUPABASE_URL / VITE_SUPABASE_SERVICE_ROLE_KEY)."
+        )
 
     summary_resp = backend_main.get_portfolio_summary(force=True)
     try:
@@ -73,6 +77,7 @@ def run_hourly_etl_and_alerts() -> dict:
     _, month_backfill_fresh = supabase_store.get_kv_cache("etl_last_monthly_backfill", max_age_sec=21600)
     if not month_backfill_fresh:
         current_ym = now_cot.strftime("%Y%m")
+        backfill_ok = True
         for idx, p in enumerate(plants):
             pcode = p.get("plantCode")
             if not pcode:
@@ -85,10 +90,12 @@ def run_hourly_etl_and_alerts() -> dict:
             except Exception as exc:
                 print(f"[ETL SOLGER] Aviso en mes actual {pcode}: {exc}")
                 if "407" in str(exc):
+                    backfill_ok = False
                     break
             if idx < len(plants) - 1:
-                time.sleep(1.8)
-        supabase_store.set_kv_cache("etl_last_monthly_backfill", {"ts": now_cot.isoformat()})
+                time.sleep(3.0)
+        if backfill_ok:
+            supabase_store.set_kv_cache("etl_last_monthly_backfill", {"ts": now_cot.isoformat()})
 
     # 3. Actualizar resumen de strings PV + cache por planta en Supabase
     try:

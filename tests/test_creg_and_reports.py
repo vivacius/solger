@@ -65,9 +65,10 @@ def test_creg174_in_plant_and_executive_reports():
     }
     # autoconsumo = 300 - 180 = 120; importado = 200 - 120 = 80
     # Exc Tipo 1 = min(180, 80) = 80.0; Exc Tipo 2 = 180 - 80 = 100.0; Neto Red = 0.0
+    from datetime import datetime
     month_data = [
         {
-            "collectTime": 1763740800000,
+            "collectTime": int(datetime.now().timestamp() * 1000),
             "dataItemMap": {
                 "inverter_power": 300.0,
                 "ongrid_power": 180.0,
@@ -79,10 +80,10 @@ def test_creg174_in_plant_and_executive_reports():
     plant_html = rg.build_plant_html_report(
         plant, kpi_dim, month_data=month_data
     )
-    assert "Excedentes CREG 174" in plant_html
-    assert "80.0" in plant_html
-    assert "100.0" in plant_html
-    assert "Acumulado del Mes (1d · CREG 174)" in plant_html
+    assert "Anticipo del recibo de energía (CREG 174)" in plant_html
+    assert "80,0 kWh" in plant_html
+    assert "100,0 kWh" in plant_html
+    assert "Balance de energía del mes" in plant_html
 
     exec_html = rg.build_executive_html_report(
         {

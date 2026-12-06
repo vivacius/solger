@@ -309,7 +309,7 @@ def get_plant_kpi_month(
     y sincroniza desde FusionSolar cuando aún no existe serie en base de datos.
     """
     decoded_code = plant_code.replace("__", "=")
-    if not month:
+    if not month or not isinstance(month, str):
         month = datetime.now(BOGOTA_TZ).strftime("%Y%m")
 
     # 1. Consultar primero en Supabase (solger.kpi_diario) — respuesta <60ms
@@ -1822,6 +1822,21 @@ def preview_plant_report(safe_name: str) -> HTMLResponse:
     dim = kpi_map.get(pcode, {})
     day_s = get_plant_kpi_day(pcode, date=None).get("data", [])
     month_s = get_plant_kpi_month(pcode, month=None).get("data", [])
+    # Si la BD aún no tiene filas del mes vigente, consultar directo a FusionSolar para el mes actual
+    now_ym = datetime.now(BOGOTA_TZ).strftime("%Y%m")
+    now_dash = datetime.now(BOGOTA_TZ).strftime("%Y-%m")
+    has_curr_month = any(
+        datetime.fromtimestamp((it.get("collectTime") or 0) / 1000, tz=BOGOTA_TZ).strftime("%Y-%m") == now_dash
+        for it in month_s if it.get("collectTime")
+    )
+    if not has_curr_month:
+        try:
+            live_m = fusion_client.get_station_kpi_month(pcode, now_ym).get("data") or []
+            if live_m:
+                supabase_store.upsert_monthly_kpi_to_supabase(pcode, live_m)
+                month_s = live_m
+        except Exception:
+            pass
 
     import tempfile
     tmp_dir = tempfile.gettempdir()

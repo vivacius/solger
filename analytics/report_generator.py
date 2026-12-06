@@ -1150,6 +1150,26 @@ def build_html_report(data):
     return build_executive_html_report(data)
 
 
+def _fmt_cop(v: float) -> str:
+    """Formato pesos colombianos: $1.234.567"""
+    try:
+        return "$" + f"{round(v):,.0f}".replace(",", ".")
+    except Exception:
+        return "$0"
+
+
+def _fmt_kwh(v: float) -> str:
+    if abs(v) >= 1000:
+        return f"{v / 1000:,.2f} MWh".replace(",", "X").replace(".", ",").replace("X", ".")
+    return f"{v:,.1f} kWh".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+_MESES_ES = [
+    "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
+    "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre",
+]
+
+
 def build_plant_html_report(
     plant,
     kpi_dim,
@@ -1158,151 +1178,390 @@ def build_plant_html_report(
     monthly_chart_src: str = "cid:monthly_chart",
     month_data: list | None = None,
 ) -> str:
-    """Reporte HTML individual por planta (para correo técnico)."""
-    now_str    = datetime.now().strftime("%d/%m/%Y %H:%M")
+    """
+    Reporte individual por planta enfocado en la planta como generador de dinero:
+    balance energético del mes, valor económico generado (CREG 174), anticipo del
+    recibo de energía y proyección al cierre del mes.
+    """
+    import calendar
+
+    now = datetime.now()
+    now_str = now.strftime("%d/%m/%Y %H:%M")
     plant_name = plant.get("plantName", "Planta Solar")
-    capacity   = float(plant.get("effectiveCapacity_kWp") or plant.get("capacity") or 0.0)
-    address    = plant.get("plantAddress", "No especificada")
-    grid_date  = plant.get("gridConnectionDate", "—")
-    lat        = plant.get("latitude", "—"); lng = plant.get("longitude", "—")
+    capacity = float(plant.get("effectiveCapacity_kWp") or plant.get("capacity") or 0.0)
+    address = plant.get("plantAddress") or "—"
+    grid_date = str(plant.get("gridConnectionDate") or "—")[:10]
 
-    day_power   = float(kpi_dim.get("day_power", 0)   or 0)
-    month_power = float(kpi_dim.get("month_power", 0) or 0)
+    # ── Supuestos tarifarios (configurables por .env) ─────────────────────────
+    cu = float(os.getenv("SOLGER_TARIFA_CU", "964"))            # COP/kWh importado
+    comerc = float(os.getenv("SOLGER_COSTO_COMERC", "95"))      # COP/kWh comercialización (C)
+    bolsa = float(os.getenv("SOLGER_PRECIO_BOLSA", "280"))      # COP/kWh precio bolsa
+    v_exc1 = max(0.0, cu - comerc)
+
+    # ── Datos de HOY ──────────────────────────────────────────────────────────
+    day_power = float(kpi_dim.get("day_power", 0) or 0)
     total_power = float(kpi_dim.get("total_power", 0) or 0)
-
-    export_today = min(float(kpi_dim.get("day_on_grid_energy", 0) or 0), day_power)
-    self_today   = max(0.0, day_power - export_today)
-    load_today   = float(kpi_dim.get("day_use_energy", 0) or 0)
+    exp_today = min(float(kpi_dim.get("day_on_grid_energy", 0) or 0), day_power)
+    self_today = max(0.0, day_power - exp_today)
+    load_today = float(kpi_dim.get("day_use_energy", 0) or 0)
     if load_today <= 0:
         load_today = self_today
-    buy_today  = max(0.0, load_today - self_today)
-    exc1_today = min(export_today, buy_today)
-    exc2_today = max(0.0, export_today - buy_today)
-    net_buy_today = max(0.0, buy_today - exc1_today)
-    self_suf   = (self_today / load_today * 100) if load_today > 0 else 0
-    self_rate  = (self_today / day_power * 100)  if day_power > 0  else 0
-    co2        = round(total_power * 0.000220, 2)
-    health     = kpi_dim.get("real_health_state", 3)
+    buy_today = max(0.0, load_today - self_today)
+    health = kpi_dim.get("real_health_state", 3)
 
-    # Resumen acumulado del mes (CREG 174)
-    m_items = month_data or []
-    m_gen = m_exp = m_self = m_buy = 0.0
-    for it in m_items:
-        d = (it.get("dataItemMap") or {})
+    sl, sc, sb = "Operativa", "#166534", "#DCFCE7"
+    if health == 2:
+        sl, sc, sb = "Con alarma", "#92400E", "#FEF3C7"
+    if health == 1:
+        sl, sc, sb = "Sin comunicación", "#991B1B", "#FEE2E2"
+
+    # ── Serie diaria del mes ──────────────────────────────────────────────────
+    days = []
+    for it in (month_data or []):
+        d = it.get("dataItemMap") or {}
         g = max(0.0, float(d.get("inverter_power") or d.get("inverterYield") or d.get("PVYield") or 0))
         e = min(max(0.0, float(d.get("ongrid_power") or 0)), g)
-        su = min(float(d.get("selfUsePower") or d.get("selfProvide") or max(0.0, g - e)), g)
+        su = max(0.0, g - e)  # Autoconsumo = Generación − Exportación (balance cerrado)
         b = max(0.0, float(d.get("buyPower") or d.get("buy_power") or 0))
-        m_gen += g; m_exp += e; m_self += su; m_buy += b
+        ts = it.get("collectTime") or 0
+        try:
+            dt = datetime.fromtimestamp(ts / 1000) if ts else None
+        except Exception:
+            dt = None
+        days.append({"dt": dt, "gen": g, "exp": e, "self": su, "buy": b})
+
+    # Filtrar estrictamente al mes vigente (del día 1 hasta hoy)
+    days = [x for x in days if x["gen"] > 0 or x["buy"] > 0]
+    current_month_days = [
+        x for x in days
+        if x["dt"] and x["dt"].year == now.year and x["dt"].month == now.month and x["dt"].date() <= now.date()
+    ]
+    if current_month_days:
+        days = current_month_days
+        ref_dt = now
+        cutoff_day = now.day
+    elif days and float(kpi_dim.get("month_power", 0) or 0) <= 0 and day_power <= 0:
+        # Solo para pruebas históricas aisladas sin KPI vigente
+        ref_dt = next((x["dt"] for x in reversed(days) if x["dt"]), None) or now
+        days = [x for x in days if not x["dt"] or (x["dt"].year == ref_dt.year and x["dt"].month == ref_dt.month)]
+        cutoff_day = ref_dt.day
+    else:
+        # Si no hay filas diarias del mes vigente en BD, no mezclar meses anteriores
+        days = []
+        ref_dt = now
+        cutoff_day = now.day
+
+    n_days = max(len(days), cutoff_day if current_month_days else len(days))
+    days_in_month = calendar.monthrange(ref_dt.year, ref_dt.month)[1]
+    period_lbl = f"{_MESES_ES[ref_dt.month - 1]} {ref_dt.year}"
+
+    m_gen = sum(x["gen"] for x in days)
+    m_exp = sum(x["exp"] for x in days)
+    m_self = sum(x["self"] for x in days)
+    m_buy = sum(x["buy"] for x in days)
+    if len(days) == 0:
+        # Sin serie diaria del mes vigente: usar month_power real y distribuir autoconsumo/exportación según proporción de hoy
+        m_gen = float(kpi_dim.get("month_power", 0) or day_power or 0.0)
+        if day_power > 0:
+            exp_ratio = exp_today / day_power
+            m_exp = m_gen * exp_ratio
+            m_self = max(0.0, m_gen - m_exp)
+            m_buy = buy_today * max(1, cutoff_day) if m_gen > day_power else buy_today
+        else:
+            m_exp, m_self, m_buy = exp_today, max(0.0, m_gen - exp_today), buy_today
+        n_days = max(1, cutoff_day)
+
     m_load = m_self + m_buy
     m_exc1 = min(m_exp, m_buy)
     m_exc2 = max(0.0, m_exp - m_buy)
-    m_net_buy = max(0.0, m_buy - m_exc1)
-    m_days = len(m_items)
+    m_net = max(0.0, m_buy - m_exc1)
 
-    sl, sc, sb = "Operativa", "#3D8A1F", "#E6F5DC"
-    if health == 2: sl, sc, sb = "Alarma",  "#D4A10A", "#FEF8E0"
-    if health == 1: sl, sc, sb = "Offline", "#DC2626", "#FEE2E2"
+    # ── Valor económico (CREG 174) ────────────────────────────────────────────
+    val_self = m_self * cu
+    val_exc1 = m_exc1 * v_exc1
+    val_exc2 = m_exc2 * bolsa
+    val_total = val_self + val_exc1 + val_exc2
+    bill_no_solar = m_load * cu
+    bill_est = m_buy * cu - val_exc1 - val_exc2
+
+    # ── Proyección al cierre del mes ──────────────────────────────────────────
+    f_proj = days_in_month / n_days if n_days > 0 else 1.0
+    p_gen, p_self, p_exp, p_buy = m_gen * f_proj, m_self * f_proj, m_exp * f_proj, m_buy * f_proj
+    p_load = p_self + p_buy
+    p_exc1 = min(p_exp, p_buy)
+    p_exc2 = max(0.0, p_exp - p_buy)
+    p_val_total = p_self * cu + p_exc1 * v_exc1 + p_exc2 * bolsa
+    p_bill_est = p_buy * cu - p_exc1 * v_exc1 - p_exc2 * bolsa
+    p_bill_no_solar = p_load * cu
+
+    # ── Desempeño técnico ─────────────────────────────────────────────────────
+    avg_day = m_gen / n_days if n_days else 0.0
+    yield_sp = (avg_day / capacity) if capacity > 0 else None
+    expected_day = capacity * HSP_REF * EFF if capacity > 0 else 0.0
+    perf_pct = (avg_day / expected_day * 100) if expected_day > 0 else None
+    self_cov = (m_self / m_load * 100) if m_load > 0 else 0.0
+    self_rate = (m_self / m_gen * 100) if m_gen > 0 else 0.0
+    exp_rate = 100 - self_rate if m_gen > 0 else 0.0
+    best = max(days, key=lambda x: x["gen"]) if days else None
+    worst = min((x for x in days if x["dt"] and x["dt"].date() != now.date()), key=lambda x: x["gen"], default=None) if days else None
+    co2 = round(total_power * 0.000220, 2)
+
+    perf_color = C_GREEN if (perf_pct or 0) >= 85 else (C_GOLD if (perf_pct or 0) >= 65 else C_RED)
+    perf_txt = (
+        "Rinde dentro de lo esperado" if (perf_pct or 0) >= 85
+        else ("Rendimiento por debajo de lo esperado: revisar suciedad o sombras" if (perf_pct or 0) >= 65
+              else "Bajo rendimiento: requiere revisión técnica")
+    )
+
+    # ── Lectura rápida (insights automáticos) ─────────────────────────────────
+    insights = []
+    insights.append(
+        f"En lo corrido del mes la planta ha generado <b>{_fmt_kwh(m_gen)}</b>, equivalentes a "
+        f"<b>{_fmt_cop(val_total)}</b> de valor para el cliente."
+    )
+    insights.append(
+        f"El sol cubre el <b>{self_cov:.0f}%</b> del consumo de la instalación; "
+        f"el <b>{exp_rate:.0f}%</b> de la generación se exporta a la red."
+    )
+    if m_exc2 > 0:
+        insights.append(
+            f"Hay <b>{_fmt_kwh(m_exc2)}</b> de excedentes Tipo 2 (por encima de lo importado), "
+            f"que se liquidan a precio de bolsa (~{_fmt_cop(bolsa)}/kWh): conviene revisar si se puede aumentar el autoconsumo."
+        )
+    if p_bill_est <= 0:
+        insights.append(
+            f"Con esta tendencia el recibo de energía cerraría con <b>saldo a favor de ~{_fmt_cop(-p_bill_est)}</b>."
+        )
+    else:
+        insights.append(
+            f"Con esta tendencia el componente de energía del recibo cerraría en <b>~{_fmt_cop(p_bill_est)}</b> "
+            f"frente a <b>{_fmt_cop(p_bill_no_solar)}</b> sin sistema solar."
+        )
+    if perf_pct is not None:
+        insights.append(f"Desempeño: <b style='color:{perf_color};'>{perf_pct:.0f}%</b> de lo esperado — {perf_txt}.")
+    insights_html = "".join(
+        f"<li style='margin:0 0 7px 0;line-height:1.5;'>{t}</li>" for t in insights
+    )
+
+    # ── Barras de balance (generación y consumo) ──────────────────────────────
+    def _bar(parts):
+        tot = sum(v for v, _, _ in parts) or 1.0
+        segs = "".join(
+            f"<td style='width:{max(0.5, v / tot * 100):.1f}%;background:{c};height:16px;padding:0;' title='{lbl}'></td>"
+            for v, c, lbl in parts if v > 0
+        )
+        empty_seg = "<td style='background:#E2E8F0;height:16px;'></td>"
+        return (
+            "<table width='100%' cellpadding='0' cellspacing='0' "
+            "style='border-collapse:collapse;border-radius:8px;overflow:hidden;table-layout:fixed;'>"
+            f"<tr>{segs or empty_seg}</tr></table>"
+        )
+
+    gen_bar = _bar([(m_self, C_GREEN, "Autoconsumo"), (m_exp, C_TEAL, "Exportado")])
+    load_bar = _bar([(m_self, C_GREEN, "Solar"), (m_buy, C_RED, "Red")])
+
+    # ── Barras diarias HTML ───────────────────────────────────────────────────
+    daily_html = ""
+    if days:
+        max_v = max(max(x["gen"], x["buy"]) for x in days) or 1.0
+        cols = ""
+        for x in days:
+            hs = x["self"] / max_v * 110
+            he = x["exp"] / max_v * 110
+            hb = x["buy"] / max_v * 110
+            lbl = x["dt"].strftime("%d") if x["dt"] else ""
+            cols += (
+                "<td style='vertical-align:bottom;text-align:center;padding:0 1px;'>"
+                "<div style='display:inline-block;vertical-align:bottom;width:45%;'>"
+                f"<div style='height:{he:.0f}px;background:{C_TEAL};border-radius:2px 2px 0 0;'></div>"
+                f"<div style='height:{hs:.0f}px;background:{C_GREEN};'></div></div>"
+                f"<div style='display:inline-block;vertical-align:bottom;width:35%;margin-left:1px;'>"
+                f"<div style='height:{hb:.0f}px;background:{C_RED};opacity:0.75;border-radius:2px 2px 0 0;'></div></div>"
+                f"<div style='font-size:8.5px;color:{C_DIM};margin-top:3px;'>{lbl}</div></td>"
+            )
+        daily_html = (
+            "<table width='100%' cellpadding='0' cellspacing='0' style='table-layout:fixed;height:130px;'>"
+            f"<tr>{cols}</tr></table>"
+            f"<div style='font-size:10px;color:{C_MUTED};margin-top:6px;'>"
+            f"<span style='color:{C_GREEN};'>■</span> Autoconsumo &nbsp; "
+            f"<span style='color:{C_TEAL};'>■</span> Exportado &nbsp; "
+            f"<span style='color:{C_RED};'>■</span> Importado de red</div>"
+        )
+    else:
+        daily_html = f"<div style='font-size:12px;color:{C_DIM};padding:12px 0;'>Sin serie diaria disponible para este mes.</div>"
+
+    def _row(label, a, b, color=C_DARK, bold=False, note=""):
+        w = "800" if bold else "600"
+        bg = "background:#F8FAFC;" if bold else ""
+        note_html = f"<div style='font-size:10px;color:{C_DIM};font-weight:500;'>{note}</div>" if note else ""
+        return (
+            f"<tr style='border-bottom:1px solid #EEF2F6;{bg}'>"
+            f"<td style='padding:9px 12px;font-size:12px;color:{C_DARK};font-weight:{w};'>{label}{note_html}</td>"
+            f"<td style='padding:9px 12px;text-align:right;font-size:12.5px;font-weight:{w};color:{color};white-space:nowrap;'>{a}</td>"
+            f"<td style='padding:9px 12px;text-align:right;font-size:12.5px;font-weight:{w};color:{color};white-space:nowrap;'>{b}</td>"
+            "</tr>"
+        )
+
+    bill_lbl_now = _fmt_cop(bill_est) if bill_est > 0 else f"Saldo a favor {_fmt_cop(-bill_est)}"
+    bill_lbl_proj = _fmt_cop(p_bill_est) if p_bill_est > 0 else f"Saldo a favor {_fmt_cop(-p_bill_est)}"
+
+    receipt_rows = (
+        _row("Consumo total de la instalación", _fmt_kwh(m_load), _fmt_kwh(p_load))
+        + _row("Cubierto por el sol (autoconsumo)", _fmt_kwh(m_self), _fmt_kwh(p_self), C_GREEN)
+        + _row("Energía importada de la red", _fmt_kwh(m_buy), _fmt_kwh(p_buy), C_RED,
+               note=f"Se factura a CU ≈ {_fmt_cop(cu)}/kWh")
+        + _row("Excedentes Tipo 1 (permuta)", _fmt_kwh(m_exc1), _fmt_kwh(p_exc1), "#3D8A1F",
+               note=f"Se descuentan a CU − C ≈ {_fmt_cop(v_exc1)}/kWh")
+        + _row("Excedentes Tipo 2 (venta)", _fmt_kwh(m_exc2), _fmt_kwh(p_exc2), "#1A8A92",
+               note=f"Se pagan a precio bolsa ≈ {_fmt_cop(bolsa)}/kWh")
+        + _row("Neto a pagar a la red (kWh)", _fmt_kwh(m_net), _fmt_kwh(max(0.0, p_buy - p_exc1)), C_DARK)
+        + _row("Recibo sin sistema solar", _fmt_cop(bill_no_solar), _fmt_cop(p_bill_no_solar), C_MUTED)
+        + _row("Recibo estimado con solar (energía)", bill_lbl_now, bill_lbl_proj,
+               C_RED if p_bill_est > 0 else "#3D8A1F", bold=True)
+        + _row("Ahorro / valor generado", _fmt_cop(val_total), _fmt_cop(p_val_total), "#3D8A1F", bold=True)
+    )
+
+    perf_rows = [
+        ("Generación promedio diaria", _fmt_kwh(avg_day)),
+        ("Rendimiento específico", f"{yield_sp:.2f} kWh/kWp·día" if yield_sp is not None else "—"),
+        ("Desempeño vs. esperado", f"{perf_pct:.0f}%" if perf_pct is not None else "—"),
+        ("Mejor día del mes", f"{best['dt'].strftime('%d/%m') if best and best['dt'] else '—'} · {_fmt_kwh(best['gen']) if best else '—'}"),
+        ("Día más bajo (cerrado)", f"{worst['dt'].strftime('%d/%m') if worst and worst['dt'] else '—'} · {_fmt_kwh(worst['gen']) if worst else '—'}"),
+        ("Generación hoy", _fmt_kwh(day_power)),
+    ]
+    perf_html = "".join(
+        f"<td style='width:33%;padding:6px;vertical-align:top;'>"
+        f"<div style='background:#FFFFFF;border:1px solid {C_BORDER};border-radius:10px;padding:10px 12px;'>"
+        f"<div style='font-size:9.5px;color:{C_MUTED};font-weight:700;text-transform:uppercase;letter-spacing:0.04em;'>{lbl}</div>"
+        f"<div style='font-size:14px;font-weight:800;color:{C_DARK};margin-top:4px;'>{val}</div></div></td>"
+        + ("</tr><tr>" if i == 2 else "")
+        for i, (lbl, val) in enumerate(perf_rows)
+    )
+
+    hero = [
+        (f"Valor acumulado ({n_days} d)", _fmt_cop(val_total), f"{_fmt_kwh(m_gen)} · mes vigente", C_GREEN),
+        (f"Proyección {period_lbl}", _fmt_cop(p_val_total), f"≈ {_fmt_kwh(p_gen)} estimados", C_TEAL),
+        ("Recibo de energía estimado", bill_lbl_proj, f"vs. {_fmt_cop(p_bill_no_solar)} sin solar",
+         C_RED if p_bill_est > 0 else C_GREEN),
+    ]
+    hero_html = "".join(
+        f"<td style='width:33.3%;padding:6px;vertical-align:top;'>"
+        f"<div style='background:#FFFFFF;border:1px solid {C_BORDER};border-top:3px solid {clr};border-radius:12px;padding:14px;'>"
+        f"<div style='font-size:9.5px;color:{C_MUTED};font-weight:700;text-transform:uppercase;letter-spacing:0.05em;'>{lbl}</div>"
+        f"<div style='font-size:20px;font-weight:800;color:{C_DARK};margin-top:6px;letter-spacing:-0.02em;'>{val}</div>"
+        f"<div style='font-size:10.5px;color:{C_MUTED};margin-top:3px;'>{sub}</div></div></td>"
+        for lbl, val, sub, clr in hero
+    )
+
+    section = (
+        "font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:0.06em;"
+        f"color:{C_MUTED};margin:0 0 10px 0;"
+    )
 
     return f"""<!DOCTYPE html><html lang="es"><head><meta charset="utf-8">
-<title>Reporte — {plant_name}</title>
-<style>
-body{{font-family:'Segoe UI',sans-serif;background:{C_BG};color:{C_DARK};margin:0;padding:20px;}}
-.c{{max-width:650px;margin:0 auto;background:#FFF;border-radius:14px;
-    border:1px solid rgba(15,23,42,0.08);box-shadow:0 4px 16px rgba(15,23,42,0.04);overflow:hidden;}}
-.kgrid{{display:table;width:100%;border-collapse:separate;border-spacing:10px;
-        background:rgba(241,245,249,0.4);padding:4px 8px;}}
-.kc{{display:table-cell;width:25%;background:#FFF;border:1px solid rgba(15,23,42,0.08);
-     border-radius:10px;padding:10px;text-align:center;}}
-.kl{{font-size:9px;color:{C_MUTED};text-transform:uppercase;font-weight:700;letter-spacing:0.05em;}}
-.kv{{font-size:15px;font-weight:800;color:{C_DARK};margin-top:4px;}}
-.ft{{padding:14px;text-align:center;font-size:10.5px;color:{C_DIM};
-     border-top:1px solid rgba(15,23,42,0.06);background:rgba(15,23,42,0.01);}}
-</style></head><body>
-<div class="c">
-  <div style="height:3px;background:linear-gradient(90deg,{C_GOLD},{C_GREEN},{C_TEAL});"></div>
-  <div style="padding:16px 20px;border-bottom:1px solid rgba(15,23,42,0.06);display:flex;justify-content:space-between;align-items:flex-start;">
-    <div>
-      <div style="font-size:18px;font-weight:800;color:{C_DARK};">{plant_name}</div>
-      <div style="font-size:11px;color:{C_MUTED};margin-top:3px;">Reporte Individual — {now_str}</div>
-      <span style="display:inline-block;padding:2px 8px;border-radius:20px;font-size:11px;font-weight:700;
-                   color:{sc};background:{sb};border:1px solid {sc}30;margin-top:6px;">{sl}</span>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Reporte — {plant_name}</title></head>
+<body style="font-family:'Segoe UI',Roboto,Arial,sans-serif;background:{C_BG};color:{C_DARK};margin:0;padding:20px;">
+<div style="max-width:720px;margin:0 auto;background:#FFFFFF;border-radius:16px;border:1px solid rgba(15,23,42,0.08);box-shadow:0 6px 24px rgba(15,23,42,0.06);overflow:hidden;">
+
+  <!-- Encabezado -->
+  <div style="background:linear-gradient(135deg,{C_DARK} 0%,#1E3A5F 70%);padding:0;">
+    <div style="height:4px;background:linear-gradient(90deg,{C_GOLD},{C_GREEN},{C_TEAL});"></div>
+    <table width="100%" cellpadding="0" cellspacing="0"><tr>
+      <td style="padding:20px 24px;">
+        <div style="font-size:11px;color:{C_DIM};text-transform:uppercase;letter-spacing:0.1em;font-weight:700;">Reporte Diario · Mes vigente: {period_lbl}</div>
+        <div style="font-size:22px;font-weight:800;color:#FFFFFF;margin-top:4px;letter-spacing:-0.02em;">{plant_name}</div>
+        <div style="font-size:11.5px;color:{C_DIM};margin-top:4px;">{capacity:.1f} kWp · Días 1 al {cutoff_day} de {days_in_month} · Corte {now_str}</div>
+        <span style="display:inline-block;margin-top:8px;padding:3px 10px;border-radius:20px;font-size:11px;font-weight:700;color:{sc};background:{sb};">{sl}</span>
+      </td>
+      <td style="padding:20px 24px;text-align:right;vertical-align:top;">
+        <img src="{logo_src or '/logo.png'}" onerror="this.onerror=null;this.src='/logo.png';" alt="SOLGER"
+             style="height:28px;width:auto;background:rgba(255,255,255,0.92);padding:4px 10px;border-radius:6px;" />
+      </td>
+    </tr></table>
+  </div>
+
+  <!-- Hero económico -->
+  <div style="padding:16px 18px 6px;background:#FAFBFC;border-bottom:1px solid #EEF2F6;">
+    <table width="100%" cellpadding="0" cellspacing="0"><tr>{hero_html}</tr></table>
+  </div>
+
+  <!-- Lectura rápida -->
+  <div style="padding:18px 24px 6px;">
+    <div style="{section}">Lectura rápida</div>
+    <ul style="margin:0;padding-left:18px;font-size:12.5px;color:{C_DARK};">{insights_html}</ul>
+  </div>
+
+  <!-- Balance de energía -->
+  <div style="padding:16px 24px 4px;">
+    <div style="{section}">Balance de energía del mes</div>
+    <table width="100%" cellpadding="0" cellspacing="0" style="font-size:11.5px;color:{C_MUTED};">
+      <tr><td style="padding-bottom:4px;"><b style="color:{C_DARK};">¿A dónde va la energía generada?</b> · {_fmt_kwh(m_gen)}</td>
+          <td style="text-align:right;padding-bottom:4px;">Autoconsumo {self_rate:.0f}% · Exportado {exp_rate:.0f}%</td></tr>
+      <tr><td colspan="2" style="padding-bottom:14px;">{gen_bar}</td></tr>
+      <tr><td style="padding-bottom:4px;"><b style="color:{C_DARK};">¿De dónde viene el consumo?</b> · {_fmt_kwh(m_load)}</td>
+          <td style="text-align:right;padding-bottom:4px;">Solar {self_cov:.0f}% · Red {100 - self_cov if m_load > 0 else 0:.0f}%</td></tr>
+      <tr><td colspan="2">{load_bar}</td></tr>
+    </table>
+  </div>
+
+  <!-- Anticipo del recibo -->
+  <div style="padding:18px 24px 4px;">
+    <div style="{section}">Anticipo del recibo de energía (CREG 174)</div>
+    <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;border:1px solid #EEF2F6;border-radius:10px;overflow:hidden;">
+      <tr style="background:{C_DARK};">
+        <th style="padding:9px 12px;text-align:left;font-size:10.5px;color:#FFFFFF;font-weight:700;">Concepto</th>
+        <th style="padding:9px 12px;text-align:right;font-size:10.5px;color:#FFFFFF;font-weight:700;">Acumulado al día {cutoff_day}</th>
+        <th style="padding:9px 12px;text-align:right;font-size:10.5px;color:#FFFFFF;font-weight:700;">Proyección cierre ({days_in_month} d)</th>
+      </tr>
+      {receipt_rows}
+    </table>
+    <div style="font-size:10px;color:{C_DIM};margin-top:6px;line-height:1.45;">
+      Estimación del componente de energía; no incluye contribuciones, alumbrado, impuestos ni cargos fijos del operador.
+      La proyección extrapola el promedio diario a los {days_in_month} días del mes.
     </div>
-    <img src="{logo_src or '/logo.png'}" onerror="this.onerror=null;this.src='/logo.png';" alt="SOLGER" style="height:26px;width:auto;" />
   </div>
-  <div class="kgrid">
-    <div class="kc" style="border-top:2px solid {C_GOLD};"><div class="kl">Gen. Hoy</div><div class="kv">{day_power:.1f} kWh</div></div>
-    <div class="kc" style="border-top:2px solid {C_TEAL};"><div class="kl">Gen. Mes</div><div class="kv">{month_power:.1f} kWh</div></div>
-    <div class="kc" style="border-top:2px solid {C_TEAL};"><div class="kl">Gen. Total</div><div class="kv">{total_power:.1f} kWh</div></div>
-    <div class="kc" style="border-top:2px solid {C_GREEN};"><div class="kl">CO₂ Evitado</div><div class="kv">{co2:.1f} t</div></div>
+
+  <!-- Día a día -->
+  <div style="padding:18px 24px 4px;">
+    <div style="{section}">Día a día del mes</div>
+    {daily_html}
   </div>
-  <div style="padding:12px 20px 0;">
-    <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:{C_MUTED};margin-bottom:10px;">Balance Energético Hoy</div>
-    <table style="width:100%;border-collapse:collapse;">
+
+  <!-- Desempeño -->
+  <div style="padding:18px 18px 4px;">
+    <div style="{section};padding-left:6px;">Desempeño técnico</div>
+    <table width="100%" cellpadding="0" cellspacing="0"><tr>{perf_html}</tr></table>
+  </div>
+
+  <!-- Curva de hoy -->
+  <div style="padding:16px 24px 6px;">
+    <div style="{section}">Curva de potencia de hoy</div>
+    <img src="{power_chart_src}" style="width:100%;border-radius:8px;border:1px solid #EEF2F6;" alt="Potencia horaria de hoy" />
+    <div style="font-size:11px;color:{C_MUTED};margin-top:6px;">
+      Hoy: generación <b>{_fmt_kwh(day_power)}</b> · autoconsumo <b style="color:#3D8A1F;">{_fmt_kwh(self_today)}</b> ·
+      exportado <b style="color:#1A8A92;">{_fmt_kwh(exp_today)}</b> · importado <b style="color:#DC2626;">{_fmt_kwh(buy_today)}</b>
+    </div>
+  </div>
+
+  <!-- Activo -->
+  <div style="padding:16px 24px 18px;">
+    <div style="{section}">Información del activo</div>
+    <table width="100%" cellpadding="0" cellspacing="0" style="font-size:11.5px;color:{C_DARK};">
       <tr>
-        <td style="width:32%;padding-right:6px;vertical-align:top;">
-          <div style="background:rgba(245,185,20,0.05);border:1px solid rgba(245,185,20,0.18);border-radius:8px;padding:8px;text-align:center;">
-            <div style="font-size:9px;font-weight:700;color:#D4A10A;text-transform:uppercase;">Generación Solar</div>
-            <div style="font-size:14px;font-weight:800;color:{C_DARK};margin-top:3px;">{day_power:.1f} kWh</div>
-          </div>
-          <div style="background:rgba(239,68,68,0.05);border:1px solid rgba(239,68,68,0.12);border-radius:8px;padding:8px;text-align:center;margin-top:6px;">
-            <div style="font-size:9px;font-weight:700;color:#DC2626;text-transform:uppercase;">Importado Red</div>
-            <div style="font-size:14px;font-weight:800;color:{C_DARK};margin-top:3px;">{buy_today:.1f} kWh</div>
-          </div>
-        </td>
-        <td style="width:36%;vertical-align:middle;text-align:center;padding:0 4px;">
-          <div style="margin-bottom:8px;">
-            <div style="font-size:9px;font-weight:700;color:#3D8A1F;text-transform:uppercase;">Autoconsumo</div>
-            <div style="font-size:12px;font-weight:800;color:#3D8A1F;">{self_today:.1f} kWh ({self_rate:.0f}%)</div>
-          </div>
-          <div>
-            <div style="font-size:9px;font-weight:700;color:#1A8A92;text-transform:uppercase;">Inyectado Red</div>
-            <div style="font-size:12px;font-weight:800;color:#1A8A92;">{export_today:.1f} kWh</div>
-          </div>
-        </td>
-        <td style="width:32%;padding-left:6px;vertical-align:top;">
-          <div style="background:rgba(88,174,50,0.05);border:1px solid rgba(88,174,50,0.18);border-radius:8px;padding:8px;text-align:center;">
-            <div style="font-size:9px;font-weight:700;color:#3D8A1F;text-transform:uppercase;">Consumo Local</div>
-            <div style="font-size:14px;font-weight:800;color:{C_DARK};margin-top:3px;">{load_today:.1f} kWh</div>
-            <div style="font-size:9px;color:#3D8A1F;margin-top:2px;">{self_suf:.0f}% solar</div>
-          </div>
-          <div style="background:rgba(36,165,174,0.05);border:1px solid rgba(36,165,174,0.18);border-radius:8px;padding:8px;text-align:center;margin-top:6px;">
-            <div style="font-size:9px;font-weight:700;color:#1A8A92;text-transform:uppercase;">Excedentes CREG 174</div>
-            <div style="font-size:14px;font-weight:800;color:{C_DARK};margin-top:3px;">{export_today:.1f} kWh</div>
-            <div style="font-size:9px;color:{C_MUTED};margin-top:3px;line-height:1.35;">
-              Tipo 1: <strong style="color:#3D8A1F;">{exc1_today:.1f}</strong> · Tipo 2: <strong style="color:#1A8A92;">{exc2_today:.1f}</strong><br/>
-              Neto Red: <strong style="color:{C_RED if net_buy_today > 0 else '#3D8A1F'};">{net_buy_today:.1f} kWh</strong>
-            </div>
-          </div>
-        </td>
+        <td style="padding:4px 0;color:{C_MUTED};width:30%;">Capacidad</td><td style="padding:4px 0;font-weight:600;">{capacity:.2f} kWp</td>
+        <td style="padding:4px 0;color:{C_MUTED};width:22%;">Conexión</td><td style="padding:4px 0;font-weight:600;">{grid_date}</td>
+      </tr>
+      <tr>
+        <td style="padding:4px 0;color:{C_MUTED};">Dirección</td><td style="padding:4px 0;font-weight:600;">{address}</td>
+        <td style="padding:4px 0;color:{C_MUTED};">CO₂ evitado</td><td style="padding:4px 0;font-weight:600;">{co2:.1f} t</td>
       </tr>
     </table>
   </div>
-  <div style="padding:14px 20px 0;">
-    <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:{C_MUTED};margin-bottom:8px;">Perfil de Potencia Activa — Hoy</div>
-    <img src="{power_chart_src}" style="width:100%;border-radius:6px;border:1px solid rgba(15,23,42,0.06);" alt="Potencia horaria" />
+
+  <div style="padding:14px;text-align:center;font-size:10.5px;color:{C_DIM};border-top:1px solid #EEF2F6;background:#FAFBFC;">
+    SOLGER Gestión Solar · Tarifas de referencia: CU {_fmt_cop(cu)}/kWh · C {_fmt_cop(comerc)}/kWh · Bolsa {_fmt_cop(bolsa)}/kWh
   </div>
-  <div style="padding:14px 20px 0;">
-    <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:{C_MUTED};margin-bottom:8px;">Balance de Energía — Mes Actual</div>
-    <img src="{monthly_chart_src}" style="width:100%;border-radius:6px;border:1px solid rgba(15,23,42,0.06);" alt="Balance mensual" />
-    {f'''<div style="margin-top:8px;padding:8px 12px;border-radius:8px;background:#F8FAFC;border:1px solid rgba(15,23,42,0.08);font-size:10.5px;color:{C_MUTED};display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;">
-      <span><strong>Acumulado del Mes ({m_days}d · CREG 174):</strong></span>
-      <span>Gen: <strong style="color:#D4A10A;">{m_gen:.1f} kWh</strong></span>
-      <span>Autoconsumo: <strong style="color:#3D8A1F;">{m_self:.1f} kWh</strong></span>
-      <span>Importado: <strong style="color:#DC2626;">{m_buy:.1f} kWh</strong></span>
-      <span>Consumo: <strong style="color:{C_DARK};">{m_load:.1f} kWh</strong></span>
-      <span>Exc. Tipo 1: <strong style="color:#3D8A1F;">{m_exc1:.1f} kWh</strong></span>
-      <span>Exc. Tipo 2: <strong style="color:#1A8A92;">{m_exc2:.1f} kWh</strong></span>
-      <span>Neto Red: <strong style="color:{C_RED if m_net_buy > 0 else '#3D8A1F'};">{m_net_buy:.1f} kWh</strong></span>
-    </div>''' if m_days > 0 else ''}
-  </div>
-  <div style="padding:14px 20px 18px;">
-    <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:{C_MUTED};margin-bottom:8px;">Información del Activo</div>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:12px;">
-      {''.join(f'<div style="background:rgba(15,23,42,0.02);padding:8px 12px;border-radius:7px;border:1px solid rgba(15,23,42,0.04);"><div style="font-size:9px;color:{C_MUTED};font-weight:700;text-transform:uppercase;margin-bottom:2px;">{lbl}</div><div style="font-weight:600;">{val}</div></div>' for lbl, val in [("Capacidad Instalada", f"{capacity:.2f} kWp"), ("Fecha de Conexión", str(grid_date)[:10]), ("Coordenadas GPS", f"{lat}, {lng}"), ("Dirección", address or "—")])}
-    </div>
-  </div>
-  <div class="ft">SOLGER Gestión Solar © 2026 — Datos automatizados</div>
 </div></body></html>"""
 
 
