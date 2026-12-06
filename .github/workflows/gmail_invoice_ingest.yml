@@ -32,6 +32,7 @@ jobs:
         env:
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          GMAIL_REPLY_MODE: ${{ secrets.GMAIL_REPLY_MODE || 'client' }}
           FUSIONSOLAR_BASE_URL: ${{ secrets.FUSIONSOLAR_BASE_URL }}
           FUSIONSOLAR_USERNAME: ${{ secrets.FUSIONSOLAR_USERNAME }}
           FUSIONSOLAR_PASSWORD: ${{ secrets.FUSIONSOLAR_PASSWORD }}

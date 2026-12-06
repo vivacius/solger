@@ -198,8 +198,8 @@ def send_postventa_reply_email(
     sobrecosto = float(audit_out.get("sobrecosto_cop") or 0.0)
     client_name = inv.get("client_name") or pname
 
-    # Si está en modo cliente pero hay sobrecosto alto, escalar primero a revisión interna
-    use_internal = (reply_mode != "client") or (sobrecosto > 50000) or not sender_addr
+    # En modo client responde directo al remitente si existe; en internal manda borrador de revisión
+    use_internal = (reply_mode != "client") or not sender_addr
     to_addr = os.getenv("GMAIL_REVIEW_TO", "").strip() or gmail_user if use_internal else sender_addr
 
     gen_kwh = float(audit.get("gen_fusion") or 0.0)
