@@ -187,6 +187,24 @@ def ingest_gmail_invoices() -> dict[str, Any]:
     plants = backend_main.get_portfolio_summary().get("plants", [])
     existing_invoices = invoice_store.list_invoices()
     account_map: dict[str, str] = {}
+
+    map_file = BACKEND_DIR.parent / "data" / "processed" / "account_plant_map.json"
+    if map_file.exists():
+        try:
+            import json
+            raw_map = json.loads(map_file.read_text(encoding="utf-8")) or {}
+            for k, v in raw_map.items():
+                if k and v:
+                    account_map[str(k).strip()] = str(v).strip()
+        except Exception:
+            pass
+
+    for ex in existing_invoices:
+        ac = str(ex.get("account_code") or "").strip()
+        pc = str(ex.get("plant_code") or "").strip()
+        if ac and pc:
+            account_map[ac] = pc
+
     for p in plants:
         ac = str(p.get("account_code") or p.get("accountCode") or "").strip()
         if ac:
@@ -202,7 +220,7 @@ def ingest_gmail_invoices() -> dict[str, Any]:
         print(f"[GMAIL SOLGER] Correos no leídos encontrados: {len(msg_ids)}")
 
         for mid in msg_ids:
-            typ_f, msg_data = mail.fetch(mid, "(RFC822)")
+            typ_f, msg_data = mail.fetch(mid, "(BODY.PEEK[])")
             if typ_f != "OK" or not msg_data:
                 continue
             raw_email = msg_data[0][1]
