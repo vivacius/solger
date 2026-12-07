@@ -112,7 +112,9 @@ def run_hourly_etl_and_alerts() -> dict:
                 missing_pairs.append((c_prev, pc, prev_ym))
 
         missing_pairs.sort(key=lambda x: x[0])
-        for idx, (_, pc, ym) in enumerate(missing_pairs[:4]):
+        if missing_pairs:
+            time.sleep(6.0)
+        for idx, (_, pc, ym) in enumerate(missing_pairs[:5]):
             try:
                 m_data = fusion_client.get_station_kpi_month(pc, ym)
                 raw_rows = m_data.get("data") or []
@@ -123,8 +125,8 @@ def run_hourly_etl_and_alerts() -> dict:
                 print(f"[ETL SOLGER] Aviso histórico {pc} ({ym}): {exc}")
                 if "407" in str(exc):
                     break
-            if idx < min(4, len(missing_pairs)) - 1:
-                time.sleep(4.0)
+            if idx < min(5, len(missing_pairs)) - 1:
+                time.sleep(8.5)
     except Exception as exc:
         print(f"[ETL SOLGER] Aviso en auto-curación histórica: {exc}")
 
