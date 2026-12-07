@@ -99,34 +99,36 @@ def run_hourly_etl_and_alerts() -> dict:
                 if pc and ym_row:
                     counts_by_ym[(pc, ym_row)] = counts_by_ym.get((pc, ym_row), 0) + 1
 
-        missing_pairs: list[tuple[int, str, str]] = []
-        for p in plants:
-            pc = p.get("plantCode")
-            if not pc:
-                continue
-            c_curr = counts_by_ym.get((pc, curr_ym), 0)
-            c_prev = counts_by_ym.get((pc, prev_ym), 0)
-            if c_curr < curr_days_expected:
-                missing_pairs.append((c_curr, pc, curr_ym))
-            if c_prev < prev_days_expected:
-                missing_pairs.append((c_prev, pc, prev_ym))
+        # Consultar en LOTE (hasta 100 plantas en 1 sola llamada a getKpiStationDay, según guía Huawei)
+        missing_nov = [p["plantCode"] for p in plants if p.get("plantCode") and counts_by_ym.get((p["plantCode"], prev_ym), 0) < prev_days_expected]
+        missing_dec = [p["plantCode"] for p in plants if p.get("plantCode") and counts_by_ym.get((p["plantCode"], curr_ym), 0) < curr_days_expected]
 
-        missing_pairs.sort(key=lambda x: x[0])
-        if missing_pairs:
+        batch_targets = []
+        if missing_dec:
+            batch_targets.append((curr_ym, missing_dec))
+        if missing_nov:
+            batch_targets.append((prev_ym, missing_nov))
+
+        if batch_targets:
             time.sleep(6.0)
-        for idx, (_, pc, ym) in enumerate(missing_pairs[:5]):
+        for idx, (ym, codes) in enumerate(batch_targets):
             try:
-                m_data = fusion_client.get_station_kpi_month(pc, ym)
+                m_data = fusion_client.get_station_kpi_month(",".join(codes), ym)
                 raw_rows = m_data.get("data") or []
-                if raw_rows:
-                    supabase_store.upsert_monthly_kpi_to_supabase(pc, raw_rows)
-                    print(f"[ETL SOLGER] Histórico recuperado {pc} ({ym}): {len(raw_rows)} días")
+                by_station: dict[str, list[dict]] = {}
+                for row in raw_rows:
+                    sc = row.get("stationCode")
+                    if sc:
+                        by_station.setdefault(sc, []).append(row)
+                for sc, s_rows in by_station.items():
+                    supabase_store.upsert_monthly_kpi_to_supabase(sc, s_rows)
+                print(f"[ETL SOLGER] Lote histórico {ym}: {len(by_station)} plantas ({len(raw_rows)} filas)")
             except Exception as exc:
-                print(f"[ETL SOLGER] Aviso histórico {pc} ({ym}): {exc}")
+                print(f"[ETL SOLGER] Aviso lote histórico {ym}: {exc}")
                 if "407" in str(exc):
                     break
-            if idx < min(5, len(missing_pairs)) - 1:
-                time.sleep(8.5)
+            if idx < len(batch_targets) - 1:
+                time.sleep(62.0)  # Guía Huawei: esperar >=1 min entre llamadas getKpiStationDay
     except Exception as exc:
         print(f"[ETL SOLGER] Aviso en auto-curación histórica: {exc}")
 
