@@ -21,7 +21,7 @@ const fmtCOP = (v: number) =>
   '$' + Math.round(v).toLocaleString('es-CO');
 
 /* ── Fondo Canvas Animado Full-Page Tech Solar (60fps, liviano) ────────────── */
-function SolarCanvasBackdrop() {
+export function SolarCanvasBackdrop() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {

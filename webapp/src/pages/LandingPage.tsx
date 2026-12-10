@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../lib/auth';
+import { SolarCanvasBackdrop } from './ClientPortal';
 import './LandingPage.css';
 
 interface LandingPageProps {
@@ -40,16 +41,19 @@ export default function LandingPage({ onStart }: LandingPageProps) {
 
   return (
     <div className="landing-root">
-      {/* ── Background video ─────────────────────────────── */}
+      {/* ── Background video + canvas instantáneo ───────────── */}
       <div className="landing-video-wrapper">
+        <SolarCanvasBackdrop />
         <video
           ref={videoRef}
           className={`landing-video ${videoLoaded ? 'loaded' : ''}`}
           src="/banner_video.mp4"
+          preload="auto"
           autoPlay
           loop
           muted
           playsInline
+          onLoadedData={() => setVideoLoaded(true)}
           onCanPlay={() => {
             setVideoLoaded(true);
             if (videoRef.current) {
