@@ -412,7 +412,7 @@ export default function ClientPortal({ adminPreview = false }: { adminPreview?: 
         position: 'relative',
         zIndex: 2,
         color: '#FFFFFF',
-        padding: '18px 18px 16px',
+        padding: 'calc(env(safe-area-inset-top, 0px) + 18px) 18px 16px',
       }}>
 
         <div style={{ position: 'relative', zIndex: 2, maxWidth: 960, margin: '0 auto' }}>
@@ -766,7 +766,7 @@ export default function ClientPortal({ adminPreview = false }: { adminPreview?: 
         background: 'rgba(255,255,255,0.95)',
         backdropFilter: 'blur(12px)',
         borderTop: `1px solid ${BRAND.border}`,
-        padding: '8px 16px',
+        padding: '8px 16px calc(env(safe-area-inset-bottom, 0px) + 8px)',
         zIndex: 50,
       }}>
         <div style={{ maxWidth: 420, margin: '0 auto', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
