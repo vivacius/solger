@@ -237,26 +237,38 @@ export default function InvoicePage({ readOnly = false, clientPlantCodes, hideHe
     setExpandedIds(new Set());
   };
 
-  // Opciones únicas de plantas
+  // Opciones únicas de plantas (respetando el scope del cliente si aplica)
   const plantOptions = useMemo(() => {
+    const hasScope = Boolean(clientPlantCodes && clientPlantCodes.length > 0);
+    const scopedPlants = hasScope
+      ? plants.filter((p: any) => clientPlantCodes!.includes(p.plantCode || p.plant_code))
+      : plants;
+    const scopedInvs = hasScope
+      ? invoices.filter(i => clientPlantCodes!.includes(i.plant_code))
+      : invoices;
+
     return Array.from(
       new Set([
-        ...plants.map((p: any) => p.plantName || p.plant_name || p.name).filter(Boolean),
-        ...invoices.map(i => i.plant_name).filter(Boolean),
+        ...scopedPlants.map((p: any) => p.plantName || p.plant_name || p.name).filter(Boolean),
+        ...scopedInvs.map(i => i.plant_name).filter(Boolean),
       ])
     ).sort();
-  }, [plants, invoices]);
+  }, [plants, invoices, clientPlantCodes]);
 
   // Opciones únicas de años
   const yearOptions = useMemo(() => {
+    const hasScope = Boolean(clientPlantCodes && clientPlantCodes.length > 0);
+    const scopedInvs = hasScope
+      ? invoices.filter(i => clientPlantCodes!.includes(i.plant_code))
+      : invoices;
     return Array.from(
       new Set(
-        invoices
+        scopedInvs
           .map(i => i.period?.slice(0, 4) || i.period_start?.slice(0, 4))
           .filter(Boolean)
       )
     ).sort().reverse();
-  }, [invoices]);
+  }, [invoices, clientPlantCodes]);
 
   const monthOptions = [
     { value: '01', label: '01 - Enero' },
@@ -418,21 +430,23 @@ export default function InvoicePage({ readOnly = false, clientPlantCodes, hideHe
               <Filter size={15} /> Filtros:
             </div>
 
-            {/* Planta */}
-            <select
-              value={selectedPlant}
-              onChange={e => setSelectedPlant(e.target.value)}
-              style={{
-                padding: '6px 12px', borderRadius: 7, border: `1px solid ${BRAND.border}`,
-                background: BRAND.surface, fontSize: 12, fontWeight: 600, color: BRAND.text,
-                cursor: 'pointer', outline: 'none',
-              }}
-            >
-              <option value="ALL">Todas las plantas ({plantOptions.length})</option>
-              {plantOptions.map(p => (
-                <option key={p} value={p}>{p}</option>
-              ))}
-            </select>
+            {/* Planta (oculta si está bloqueado a 1 sola planta) */}
+            {!(clientPlantCodes && clientPlantCodes.length > 0 && plantOptions.length <= 1) && (
+              <select
+                value={selectedPlant}
+                onChange={e => setSelectedPlant(e.target.value)}
+                style={{
+                  padding: '6px 12px', borderRadius: 7, border: `1px solid ${BRAND.border}`,
+                  background: BRAND.surface, fontSize: 12, fontWeight: 600, color: BRAND.text,
+                  cursor: 'pointer', outline: 'none',
+                }}
+              >
+                <option value="ALL">Todas las plantas ({plantOptions.length})</option>
+                {plantOptions.map(p => (
+                  <option key={p} value={p}>{p}</option>
+                ))}
+              </select>
+            )}
 
             {/* Año */}
             <select

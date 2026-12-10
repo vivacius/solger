@@ -129,6 +129,14 @@ export default function ClientPortal({ adminPreview = false }: { adminPreview?: 
   const [installPrompt, setInstallPrompt] = useState<any>(null);
   const [isStandalone, setIsStandalone] = useState(false);
   const [showInstallHelp, setShowInstallHelp] = useState(false);
+  const [isScrolled, setIsScrolled] = useState(false);
+
+  useEffect(() => {
+    const onScroll = () => setIsScrolled(window.scrollY > 18);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
   const { data: summaryData, loading: sumLoading, refresh: refetchSummary } = useFetch(api.getSummary, []);
   const allPlants = summaryData?.plants ?? [];
@@ -402,28 +410,39 @@ export default function ClientPortal({ adminPreview = false }: { adminPreview?: 
       position: 'relative',
       minHeight: '100vh',
       background: 'linear-gradient(160deg, #09111E 0%, #0F1D32 45%, #0D2D36 100%)',
-      paddingBottom: 90,
+      paddingBottom: 'calc(118px + env(safe-area-inset-bottom, 0px))',
       fontFamily: 'Inter, system-ui, -apple-system, sans-serif',
     }}>
       <SolarCanvasBackdrop />
 
-      {/* ── Top App Bar Tech (Transparente sobre Canvas Full-Page) ── */}
-      <div style={{
-        position: 'relative',
-        zIndex: 2,
+      {/* ── Header Sticky con Animación al Scroll ── */}
+      <header style={{
+        position: 'sticky',
+        top: 0,
+        zIndex: 40,
         color: '#FFFFFF',
-        padding: 'calc(env(safe-area-inset-top, 0px) + 18px) 18px 16px',
+        padding: isScrolled
+          ? 'calc(env(safe-area-inset-top, 0px) + 10px) 18px 10px'
+          : 'calc(env(safe-area-inset-top, 0px) + 16px) 18px 10px',
+        background: isScrolled ? 'rgba(9, 17, 30, 0.84)' : 'transparent',
+        backdropFilter: isScrolled ? 'blur(16px)' : 'none',
+        WebkitBackdropFilter: isScrolled ? 'blur(16px)' : 'none',
+        borderBottom: isScrolled ? '1px solid rgba(94, 234, 212, 0.16)' : '1px solid transparent',
+        boxShadow: isScrolled ? '0 10px 30px rgba(0, 0, 0, 0.35)' : 'none',
+        transition: 'background 0.28s ease, padding 0.28s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.28s ease, box-shadow 0.28s ease',
       }}>
-
-        <div style={{ position: 'relative', zIndex: 2, maxWidth: 960, margin: '0 auto' }}>
+        <div style={{ maxWidth: 960, margin: '0 auto' }}>
           {/* Brand + Acciones */}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <div style={{
-                width: 36, height: 36, borderRadius: 11,
+                width: isScrolled ? 32 : 36,
+                height: isScrolled ? 32 : 36,
+                borderRadius: 11,
                 background: '#FFFFFF', padding: 4,
                 boxShadow: '0 4px 14px rgba(36,165,174,0.35)',
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
+                transition: 'width 0.25s ease, height 0.25s ease',
               }}>
                 <img src="/logo_solo.png" alt="SOLGER" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
               </div>
@@ -436,8 +455,10 @@ export default function ClientPortal({ adminPreview = false }: { adminPreview?: 
                     border: '1px solid rgba(94,234,212,0.3)',
                   }}>LIVE</span>
                 </div>
-                <div style={{ fontSize: 11, color: '#94A3B8' }}>
-                  {adminPreview ? 'Vista Previa Cliente' : `Hola, ${user?.nombre || 'Cliente'}`}
+                <div style={{ fontSize: 11, color: isScrolled ? '#5EEAD4' : '#94A3B8', fontWeight: isScrolled ? 600 : 400, transition: 'color 0.25s ease' }}>
+                  {isScrolled && activePlant?.plantName
+                    ? activePlant.plantName
+                    : (adminPreview ? 'Vista Previa Cliente' : `Hola, ${user?.nombre || 'Cliente'}`)}
                 </div>
               </div>
             </div>
@@ -486,6 +507,18 @@ export default function ClientPortal({ adminPreview = false }: { adminPreview?: 
               )}
             </div>
           </div>
+        </div>
+      </header>
+
+      {/* ── Top App Bar Tech (Selector de planta + Hero) ── */}
+      <div style={{
+        position: 'relative',
+        zIndex: 2,
+        color: '#FFFFFF',
+        padding: '6px 18px 16px',
+      }}>
+
+        <div style={{ position: 'relative', zIndex: 2, maxWidth: 960, margin: '0 auto' }}>
 
           {showInstallHelp && !isStandalone && (
             <div style={{
