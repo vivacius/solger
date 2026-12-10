@@ -131,8 +131,14 @@ const fmtPeriod = (p: string) => {
   return `${months[parseInt(m, 10) - 1] ?? m} ${y}`;
 };
 
+export interface InvoicePageProps {
+  readOnly?: boolean;
+  clientPlantCodes?: string[];
+  hideHeader?: boolean;
+}
+
 // ─── Componente Principal ─────────────────────────────────────────────────────
-export default function InvoicePage() {
+export default function InvoicePage({ readOnly = false, clientPlantCodes, hideHeader = false }: InvoicePageProps = {}) {
   const [invoices, setInvoices]   = useState<Invoice[]>([]);
   const [loading, setLoading]     = useState(false);
   const [showModal, setShowModal] = useState(false);
@@ -269,6 +275,9 @@ export default function InvoicePage() {
 
   const filteredInvoices = useMemo(() => {
     return invoices.filter(inv => {
+      if (clientPlantCodes && clientPlantCodes.length > 0 && !clientPlantCodes.includes(inv.plant_code)) {
+        return false;
+      }
       if (selectedPlant !== 'ALL') {
         const pName = (inv.plant_name || '').toLowerCase();
         if (pName !== selectedPlant.toLowerCase()) return false;
@@ -283,7 +292,7 @@ export default function InvoicePage() {
       }
       return true;
     });
-  }, [invoices, selectedPlant, selectedYear, selectedMonth]);
+  }, [invoices, clientPlantCodes, selectedPlant, selectedYear, selectedMonth]);
 
   const hasActiveFilters = selectedPlant !== 'ALL' || selectedYear !== 'ALL' || selectedMonth !== 'ALL';
 
@@ -333,40 +342,47 @@ export default function InvoicePage() {
     if (invoices.length > 0 && invoices.length <= 2 && expandedIds.size === 0) {
       setExpandedPlants(new Set(groupedInvoices.map(g => g.key)));
       setExpandedIds(new Set(invoices.map(i => i.id)));
+    } else if (readOnly && groupedInvoices.length === 1 && expandedPlants.size === 0) {
+      setExpandedPlants(new Set([groupedInvoices[0].key]));
     }
-  }, [invoices, groupedInvoices]);
+  }, [invoices, groupedInvoices, readOnly]);
 
-  const total        = invoices.length;
-  const pending      = invoices.filter(i => i.status === 'pending').length;
-  const issues       = invoices.filter(i => i.status === 'discrepancy' || i.status === 'critical').length;
-  const totalOverbillCOP = invoices.reduce((s, i) => s + (i.audit?.sobrecosto_cop ?? i.difference_cop ?? 0), 0);
+  const scopedInvoices = clientPlantCodes && clientPlantCodes.length > 0 ? filteredInvoices : invoices;
+  const total        = scopedInvoices.length;
+  const pending      = scopedInvoices.filter(i => i.status === 'pending').length;
+  const issues       = scopedInvoices.filter(i => i.status === 'discrepancy' || i.status === 'critical').length;
+  const totalOverbillCOP = scopedInvoices.reduce((s, i) => s + (i.audit?.sobrecosto_cop ?? i.difference_cop ?? 0), 0);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-      <Header onRefresh={fetchInvoices} loading={loading} />
+      {!hideHeader && <Header onRefresh={fetchInvoices} loading={loading} />}
 
       {/* ── Encabezado de página ── */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
         <div>
           <h1 style={{ fontSize: 20, fontWeight: 700, color: 'var(--text-primary)', margin: 0 }}>
-            Auditoría Integral de Facturas y Post-Venta (CREG 174 / AGPE)
+            {readOnly ? 'Mis Facturas y Auditoría CREG 174' : 'Auditoría Integral de Facturas y Post-Venta (CREG 174 / AGPE)'}
           </h1>
           <p style={{ fontSize: 12, color: 'var(--text-tertiary)', marginTop: 3 }}>
-            Cotejo automático de recibos PDF de Celsia contra telemetría de FusionSolar y precios spot de bolsa XM (Excedentes Tipo 1 y 2)
+            {readOnly
+              ? 'Historial de recibos verificados por el equipo de ingeniería SOLGER contra la generación real de tu planta'
+              : 'Cotejo automático de recibos PDF de Celsia contra telemetría de FusionSolar y precios spot de bolsa XM (Excedentes Tipo 1 y 2)'}
           </p>
         </div>
-        <button
-          onClick={() => setShowModal(true)}
-          style={{
-            display: 'flex', alignItems: 'center', gap: 6,
-            padding: '9px 18px', borderRadius: 8, fontSize: 13, fontWeight: 700,
-            background: BRAND.green, color: '#fff', border: 'none', cursor: 'pointer',
-            boxShadow: '0 2px 10px rgba(88,174,50,0.3)',
-            transition: 'all 0.15s',
-          }}
-        >
-          <Plus size={15} /> Subir / Auditar Factura PDF
-        </button>
+        {!readOnly && (
+          <button
+            onClick={() => setShowModal(true)}
+            style={{
+              display: 'flex', alignItems: 'center', gap: 6,
+              padding: '9px 18px', borderRadius: 8, fontSize: 13, fontWeight: 700,
+              background: BRAND.green, color: '#fff', border: 'none', cursor: 'pointer',
+              boxShadow: '0 2px 10px rgba(88,174,50,0.3)',
+              transition: 'all 0.15s',
+            }}
+          >
+            <Plus size={15} /> Subir / Auditar Factura PDF
+          </button>
+        )}
       </div>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
@@ -771,20 +787,22 @@ export default function InvoicePage() {
                         onClick={e => e.stopPropagation()}
                         style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 4 }}
                       >
-                        <button
-                          onClick={() => handleAudit(inv)}
-                          disabled={isAuditing}
-                          title="Cruzar contra FusionSolar y XM CREG 174"
-                          style={{
-                            display: 'flex', alignItems: 'center', gap: 5,
-                            padding: '6px 10px', borderRadius: 6, fontSize: 11.5, fontWeight: 700,
-                            background: `${BRAND.teal}18`, color: BRAND.teal, border: `1px solid ${BRAND.teal}40`,
-                            cursor: 'pointer',
-                          }}
-                        >
-                          <RefreshCw size={11} style={{ animation: isAuditing ? 'spin-slow 1s linear infinite' : 'none' }} />
-                          {audit ? 'Re-auditar' : 'Auditar'}
-                        </button>
+                        {!readOnly && (
+                          <button
+                            onClick={() => handleAudit(inv)}
+                            disabled={isAuditing}
+                            title="Cruzar contra FusionSolar y XM CREG 174"
+                            style={{
+                              display: 'flex', alignItems: 'center', gap: 5,
+                              padding: '6px 10px', borderRadius: 6, fontSize: 11.5, fontWeight: 700,
+                              background: `${BRAND.teal}18`, color: BRAND.teal, border: `1px solid ${BRAND.teal}40`,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <RefreshCw size={11} style={{ animation: isAuditing ? 'spin-slow 1s linear infinite' : 'none' }} />
+                            {audit ? 'Re-auditar' : 'Auditar'}
+                          </button>
+                        )}
 
                         <button
                           onClick={() => handleDownloadPdfReport(inv)}
@@ -814,18 +832,20 @@ export default function InvoicePage() {
                           Excel
                         </button>
 
-                        <button
-                          onClick={() => handleDelete(inv.id)}
-                          style={{
-                            width: 29, height: 29, borderRadius: 6,
-                            background: '#FEE2E220', border: '1px solid #FEE2E280',
-                            color: BRAND.red, cursor: 'pointer',
-                            display: 'flex', alignItems: 'center', justifyContent: 'center',
-                          }}
-                          title="Eliminar factura"
-                        >
-                          <Trash2 size={12} />
-                        </button>
+                        {!readOnly && (
+                          <button
+                            onClick={() => handleDelete(inv.id)}
+                            style={{
+                              width: 29, height: 29, borderRadius: 6,
+                              background: '#FEE2E220', border: '1px solid #FEE2E280',
+                              color: BRAND.red, cursor: 'pointer',
+                              display: 'flex', alignItems: 'center', justifyContent: 'center',
+                            }}
+                            title="Eliminar factura"
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>

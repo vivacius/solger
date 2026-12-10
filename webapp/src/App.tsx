@@ -12,12 +12,22 @@ import LandingPage from './pages/LandingPage';
 import MarketPage from './pages/MarketPage';
 import InvoicePage from './pages/InvoicePage';
 import { ReportsPage } from './pages/ReportsPage';
+import ClientPortal from './pages/ClientPortal';
 
 function AppRoutes() {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, user } = useAuth();
 
   if (!isAuthenticated) {
     return <LandingPage />;
+  }
+
+  // Dueño de planta: ve exclusivamente la App Cliente (Mi Energía + Mis Facturas solo lectura)
+  if (user?.role === 'client') {
+    return (
+      <Routes>
+        <Route path="*" element={<ClientPortal />} />
+      </Routes>
+    );
   }
 
   return (
@@ -33,6 +43,7 @@ function AppRoutes() {
         <Route path="mercado" element={<MarketPage />} />
         <Route path="facturacion" element={<InvoicePage />} />
         <Route path="reportes" element={<ReportsPage />} />
+        <Route path="mi-planta" element={<ClientPortal adminPreview />} />
         <Route path="*" element={<Dashboard />} />
       </Route>
     </Routes>

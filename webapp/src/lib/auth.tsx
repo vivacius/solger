@@ -1,9 +1,13 @@
 import React, { createContext, useContext, useState } from 'react';
 
+export type UserRole = 'admin' | 'client';
+
 export interface AuthUser {
   id: string;
   email: string;
   nombre: string;
+  role: UserRole;
+  plantCodes?: string[];
 }
 
 interface AuthContextValue {
@@ -72,10 +76,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (res.ok) {
           const authData = await res.json();
           const supaUser = authData.user;
+          const meta = supaUser?.user_metadata || {};
+          const role: UserRole = meta.role === 'client' ? 'client' : 'admin';
+          const plantCodes: string[] | undefined = Array.isArray(meta.plant_codes)
+            ? meta.plant_codes
+            : meta.plant_code
+              ? [String(meta.plant_code)]
+              : undefined;
           saveSession({
             id: supaUser.id,
             email: supaUser.email || cleanId,
-            nombre: supaUser?.user_metadata?.nombre || cleanId.split('@')[0],
+            nombre: meta.nombre || cleanId.split('@')[0],
+            role,
+            plantCodes,
           });
           return { ok: true };
         }
@@ -84,7 +97,38 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     }
 
-    // 2. Validación de credenciales operativas del Analista SOLGER
+    // 2. Cuentas de acceso para Clientes Dueños de Planta (Vista tipo Bia Energy)
+    const clientAccounts: Record<string, { nombre: string; plantCodes: string[]; passwords: string[] }> = {
+      'lecheria': {
+        nombre: 'Hacienda La Lechería',
+        plantCodes: ['NE=33808116'],
+        passwords: ['Solger2026', 'Lecheria2026', '123456'],
+      },
+      'lecheria@solger.com.co': {
+        nombre: 'Hacienda La Lechería',
+        plantCodes: ['NE=33808116'],
+        passwords: ['Solger2026', 'Lecheria2026', '123456'],
+      },
+      'lacruz': {
+        nombre: 'Hacienda La Cruz (Multisede)',
+        plantCodes: ['NE=33795881'],
+        passwords: ['Solger2026', 'Lacruz2026', '123456'],
+      },
+    };
+
+    const matchedClient = clientAccounts[cleanId.toLowerCase()];
+    if (matchedClient && matchedClient.passwords.includes(cleanPass)) {
+      saveSession({
+        id: `client-${cleanId.toLowerCase()}`,
+        email: cleanId.includes('@') ? cleanId : `${cleanId.toLowerCase()}@cliente.solger.com.co`,
+        nombre: matchedClient.nombre,
+        role: 'client',
+        plantCodes: matchedClient.plantCodes,
+      });
+      return { ok: true };
+    }
+
+    // 3. Validación de credenciales operativas del Analista SOLGER (Admin)
     const validUsers = ['solger', 'admin', 'analista', 'admin@solger.com.co', 'operaciones@solger.com.co'];
     const validPasswords = ['SOLGER', 'solger', 'Solger2026', 'Solger2026*', 'admin123', '26461580'];
 
@@ -96,6 +140,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         id: 'solger-user-01',
         email: cleanId.includes('@') ? cleanId : `${cleanId.toLowerCase()}@solger.com.co`,
         nombre: 'SOLGER',
+        role: 'admin',
       });
       return { ok: true };
     }
