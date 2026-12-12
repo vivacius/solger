@@ -1,15 +1,16 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid,
 } from 'recharts';
 import {
   Zap, Receipt, MessageCircle, LogOut, Smartphone, Leaf,
   Sun, ArrowUpRight, CheckCircle2, AlertTriangle, RefreshCw, ChevronDown,
+  ArrowRight, ShoppingCart, Home, Sparkles,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { useFetch } from '../hooks/useFetch';
 import { useAuth } from '../lib/auth';
-import { fmt, fmtEnergy } from '../lib/utils';
+import { BRAND, fmt, fmtEnergy } from '../lib/utils';
 import InvoicePage from './InvoicePage';
 
 const CU_DEFAULT = 964;
@@ -19,18 +20,104 @@ const BOLSA_DEFAULT = 280;
 const fmtCOP = (v: number) =>
   '$' + Math.round(v).toLocaleString('es-CO');
 
-/* ── Fondo Atmosférico Arquitectónico OLED (sin partículas genéricas) ─────── */
+/* ── Fondo Canvas Animado Full-Page Tech Solar (60fps, liviano) ────────────── */
 export function SolarCanvasBackdrop() {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    let animId = 0;
+    let w = (canvas.width = window.innerWidth || 1024);
+    let h = (canvas.height = window.innerHeight || 768);
+
+    const onResize = () => {
+      if (!canvas) return;
+      w = canvas.width = window.innerWidth || 1024;
+      h = canvas.height = window.innerHeight || 768;
+    };
+    window.addEventListener('resize', onResize);
+
+    const colors = ['rgba(36,165,174,0.65)', 'rgba(88,174,50,0.58)', 'rgba(245,185,20,0.52)'];
+    const particles = Array.from({ length: 40 }, (_, i) => ({
+      x: Math.random() * w,
+      y: Math.random() * h,
+      vx: (Math.random() - 0.5) * 0.5,
+      vy: (Math.random() - 0.5) * 0.4,
+      r: 1.8 + Math.random() * 2.4,
+      color: colors[i % colors.length],
+    }));
+
+    let t = 0;
+    const draw = () => {
+      t += 0.015;
+      ctx.clearRect(0, 0, w, h);
+
+      // Ondas sinusoidales sutiles de energía cruzando toda la pantalla
+      for (let wave = 0; wave < 3; wave++) {
+        ctx.beginPath();
+        ctx.strokeStyle = wave === 0 ? 'rgba(36,165,174,0.18)' : wave === 1 ? 'rgba(88,174,50,0.14)' : 'rgba(245,185,20,0.10)';
+        ctx.lineWidth = 1.6;
+        for (let x = 0; x <= w; x += 20) {
+          const y = h * (0.22 + wave * 0.26) + Math.sin(x * 0.006 + t + wave * 1.5) * 24;
+          if (x === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+
+      // Red de nodos luminosos
+      for (let i = 0; i < particles.length; i++) {
+        const p = particles[i];
+        p.x += p.vx;
+        p.y += p.vy;
+        if (p.x < 0 || p.x > w) p.vx *= -1;
+        if (p.y < 0 || p.y > h) p.vy *= -1;
+
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.fillStyle = p.color;
+        ctx.fill();
+
+        for (let j = i + 1; j < particles.length; j++) {
+          const q = particles[j];
+          const dx = p.x - q.x;
+          const dy = p.y - q.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist < 135) {
+            ctx.beginPath();
+            ctx.moveTo(p.x, p.y);
+            ctx.lineTo(q.x, q.y);
+            ctx.strokeStyle = `rgba(94, 234, 212, ${(1 - dist / 135) * 0.16})`;
+            ctx.lineWidth = 0.85;
+            ctx.stroke();
+          }
+        }
+      }
+
+      animId = requestAnimationFrame(draw);
+    };
+
+    draw();
+    return () => {
+      cancelAnimationFrame(animId);
+      window.removeEventListener('resize', onResize);
+    };
+  }, []);
+
   return (
-    <div
-      aria-hidden="true"
+    <canvas
+      ref={canvasRef}
       style={{
         position: 'fixed',
         inset: 0,
+        width: '100vw',
+        height: '100vh',
         pointerEvents: 'none',
         zIndex: 0,
-        background:
-          'radial-gradient(85% 50% at 85% 0%, rgba(45, 212, 191, 0.11) 0%, rgba(13, 21, 36, 0) 60%), radial-gradient(60% 45% at 10% 18%, rgba(245, 185, 20, 0.06) 0%, transparent 55%)',
       }}
     />
   );
@@ -318,32 +405,17 @@ export default function ClientPortal({ adminPreview = false }: { adminPreview?: 
     refetchMonth();
   };
 
-  const totalGenDest = Math.max(metrics.selfSum + metrics.exc1 + metrics.exc2, 0.01);
-  const genSelfW = Math.round((metrics.selfSum / totalGenDest) * 100);
-  const genExc1W = Math.round((metrics.exc1 / totalGenDest) * 100);
-  const genExc2W = Math.max(0, 100 - genSelfW - genExc1W);
-
-  const glassCardStyle: React.CSSProperties = {
-    background: 'rgba(13, 21, 36, 0.78)',
-    backdropFilter: 'blur(20px) saturate(140%)',
-    WebkitBackdropFilter: 'blur(20px) saturate(140%)',
-    border: '1px solid rgba(255, 255, 255, 0.09)',
-    boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 16px 36px rgba(0, 0, 0, 0.36)',
-    borderRadius: 18,
-  };
-
   return (
     <div style={{
       position: 'relative',
       minHeight: '100vh',
-      background: '#070B12',
-      paddingBottom: 'calc(114px + env(safe-area-inset-bottom, 0px))',
+      background: 'linear-gradient(160deg, #09111E 0%, #0F1D32 45%, #0D2D36 100%)',
+      paddingBottom: 'calc(118px + env(safe-area-inset-bottom, 0px))',
       fontFamily: 'Inter, system-ui, -apple-system, sans-serif',
-      WebkitTapHighlightColor: 'transparent',
     }}>
       <SolarCanvasBackdrop />
 
-      {/* ── Header Sticky Minimalista ── */}
+      {/* ── Header Sticky con Animación al Scroll ── */}
       <header style={{
         position: 'sticky',
         top: 0,
@@ -352,41 +424,38 @@ export default function ClientPortal({ adminPreview = false }: { adminPreview?: 
         padding: isScrolled
           ? 'calc(env(safe-area-inset-top, 0px) + 10px) 18px 10px'
           : 'calc(env(safe-area-inset-top, 0px) + 16px) 18px 10px',
-        background: isScrolled ? 'rgba(7, 11, 18, 0.84)' : 'transparent',
-        backdropFilter: isScrolled ? 'blur(20px) saturate(160%)' : 'none',
-        WebkitBackdropFilter: isScrolled ? 'blur(20px) saturate(160%)' : 'none',
-        borderBottom: isScrolled ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid transparent',
-        boxShadow: isScrolled ? '0 8px 28px rgba(0, 0, 0, 0.35)' : 'none',
-        transition: 'background 0.25s ease, padding 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease',
+        background: isScrolled ? 'rgba(9, 17, 30, 0.84)' : 'transparent',
+        backdropFilter: isScrolled ? 'blur(16px)' : 'none',
+        WebkitBackdropFilter: isScrolled ? 'blur(16px)' : 'none',
+        borderBottom: isScrolled ? '1px solid rgba(94, 234, 212, 0.16)' : '1px solid transparent',
+        boxShadow: isScrolled ? '0 10px 30px rgba(0, 0, 0, 0.35)' : 'none',
+        transition: 'background 0.28s ease, padding 0.28s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.28s ease, box-shadow 0.28s ease',
       }}>
         <div style={{ maxWidth: 960, margin: '0 auto' }}>
+          {/* Brand + Acciones */}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <div style={{
                 width: isScrolled ? 32 : 36,
                 height: isScrolled ? 32 : 36,
-                borderRadius: 10,
-                background: 'rgba(255, 255, 255, 0.06)',
-                border: '1px solid rgba(255, 255, 255, 0.12)',
-                padding: 5,
+                borderRadius: 11,
+                background: '#FFFFFF', padding: 4,
+                boxShadow: '0 4px 14px rgba(36,165,174,0.35)',
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
-                transition: 'width 0.22s ease, height 0.22s ease',
+                transition: 'width 0.25s ease, height 0.25s ease',
               }}>
                 <img src="/logo_solo.png" alt="SOLGER" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
               </div>
               <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-                  <span style={{ fontSize: 13.5, fontWeight: 800, letterSpacing: '0.05em', color: '#F8FAFC' }}>SOLGER</span>
-                  <span
-                    aria-hidden="true"
-                    style={{
-                      width: 6, height: 6, borderRadius: '50%',
-                      background: isHealthy ? '#34D399' : '#FBBF24',
-                      boxShadow: isHealthy ? '0 0 8px #34D399' : '0 0 8px #FBBF24',
-                    }}
-                  />
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <span style={{ fontSize: 13.5, fontWeight: 900, letterSpacing: '0.06em' }}>SOLGER</span>
+                  <span style={{
+                    fontSize: 9.5, fontWeight: 700, padding: '1px 6px', borderRadius: 99,
+                    background: 'rgba(36,165,174,0.22)', color: '#5EEAD4',
+                    border: '1px solid rgba(94,234,212,0.3)',
+                  }}>LIVE</span>
                 </div>
-                <div style={{ fontSize: 11.5, color: isScrolled ? '#5EEAD4' : '#94A3B8', fontWeight: isScrolled ? 600 : 400, transition: 'color 0.22s ease' }}>
+                <div style={{ fontSize: 11, color: isScrolled ? '#5EEAD4' : '#94A3B8', fontWeight: isScrolled ? 600 : 400, transition: 'color 0.25s ease' }}>
                   {isScrolled && activePlant?.plantName
                     ? activePlant.plantName
                     : (adminPreview ? 'Vista Previa Cliente' : `Hola, ${user?.nombre || 'Cliente'}`)}
@@ -400,12 +469,12 @@ export default function ClientPortal({ adminPreview = false }: { adminPreview?: 
                   onClick={handleInstallPWA}
                   style={{
                     display: 'inline-flex', alignItems: 'center', gap: 5,
-                    padding: '6px 12px', borderRadius: 99, fontSize: 11.5, fontWeight: 600,
-                    background: 'rgba(255,255,255,0.06)', color: '#E2E8F0',
-                    border: '1px solid rgba(255,255,255,0.12)', cursor: 'pointer',
+                    padding: '6px 12px', borderRadius: 99, fontSize: 11.5, fontWeight: 700,
+                    background: 'rgba(36,165,174,0.25)', color: '#5EEAD4',
+                    border: '1px solid rgba(94,234,212,0.4)', cursor: 'pointer',
                   }}
                 >
-                  <Smartphone size={13} /> Instalar
+                  <Smartphone size={13} /> Instalar App
                 </button>
               )}
               <button
@@ -413,9 +482,10 @@ export default function ClientPortal({ adminPreview = false }: { adminPreview?: 
                 title="Actualizar datos"
                 style={{
                   width: 34, height: 34, borderRadius: 10,
-                  background: 'rgba(255,255,255,0.05)', color: '#CBD5E1',
-                  border: '1px solid rgba(255,255,255,0.10)', cursor: 'pointer',
+                  background: 'rgba(255,255,255,0.08)', color: '#E2E8F0',
+                  border: '1px solid rgba(255,255,255,0.14)', cursor: 'pointer',
                   display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  backdropFilter: 'blur(8px)',
                 }}
               >
                 <RefreshCw size={15} style={{ animation: (sumLoading || dayLoading || monthLoading) ? 'spin-slow 1s linear infinite' : 'none' }} />
@@ -426,9 +496,10 @@ export default function ClientPortal({ adminPreview = false }: { adminPreview?: 
                   title="Cerrar sesión"
                   style={{
                     width: 34, height: 34, borderRadius: 10,
-                    background: 'rgba(255,255,255,0.05)', color: '#FCA5A5',
-                    border: '1px solid rgba(255,255,255,0.10)', cursor: 'pointer',
+                    background: 'rgba(255,255,255,0.08)', color: '#FCA5A5',
+                    border: '1px solid rgba(255,255,255,0.14)', cursor: 'pointer',
                     display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    backdropFilter: 'blur(8px)',
                   }}
                 >
                   <LogOut size={15} />
@@ -439,20 +510,31 @@ export default function ClientPortal({ adminPreview = false }: { adminPreview?: 
         </div>
       </header>
 
-      {/* ── Selector de Planta + Hero Financiero ── */}
-      <div style={{ position: 'relative', zIndex: 2, color: '#FFFFFF', padding: '6px 18px 14px' }}>
-        <div style={{ maxWidth: 960, margin: '0 auto' }}>
+      {/* ── Top App Bar Tech (Selector de planta + Hero) ── */}
+      <div style={{
+        position: 'relative',
+        zIndex: 2,
+        color: '#FFFFFF',
+        padding: '6px 18px 16px',
+      }}>
+
+        <div style={{ position: 'relative', zIndex: 2, maxWidth: 960, margin: '0 auto' }}>
+
           {showInstallHelp && !isStandalone && (
             <div style={{
-              marginBottom: 12, padding: '10px 14px', borderRadius: 12,
-              background: 'rgba(13, 21, 36, 0.90)', border: '1px solid rgba(45, 212, 191, 0.30)',
+              marginTop: 12, padding: '10px 14px', borderRadius: 12,
+              background: 'rgba(15,23,42,0.75)', border: '1px solid rgba(94,234,212,0.35)',
               fontSize: 11.5, color: '#E2E8F0', lineHeight: 1.45,
             }}>
               <strong>Instala SOLGER en tu dispositivo:</strong> En <strong>Android / Chrome</strong> abre el menú (⋮) → <em>"Instalar aplicación"</em>. En <strong>iPhone (Safari)</strong> toca <em>Compartir (↑)</em> → <em>"Agregar a pantalla de inicio"</em>.
             </div>
           )}
 
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, marginTop: 8 }}>
+          {/* Selector de planta + Estado en vivo */}
+          <div style={{
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+            flexWrap: 'wrap', gap: 10, marginTop: 18,
+          }}>
             {allowedPlants.length > 1 ? (
               <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
                 <select
@@ -460,14 +542,15 @@ export default function ClientPortal({ adminPreview = false }: { adminPreview?: 
                   onChange={e => setSelectedCode(e.target.value)}
                   style={{
                     appearance: 'none',
-                    background: 'rgba(255,255,255,0.06)',
+                    background: 'rgba(255,255,255,0.10)',
                     color: '#FFFFFF',
-                    border: '1px solid rgba(255,255,255,0.14)',
+                    border: '1px solid rgba(255,255,255,0.20)',
                     borderRadius: 12,
                     padding: '8px 34px 8px 14px',
-                    fontSize: 15,
-                    fontWeight: 700,
+                    fontSize: 14.5,
+                    fontWeight: 800,
                     cursor: 'pointer',
+                    backdropFilter: 'blur(10px)',
                   }}
                 >
                   {allowedPlants.map((p: any) => (
@@ -476,81 +559,62 @@ export default function ClientPortal({ adminPreview = false }: { adminPreview?: 
                     </option>
                   ))}
                 </select>
-                <ChevronDown size={15} style={{ position: 'absolute', right: 10, pointerEvents: 'none', color: '#94A3B8' }} />
+                <ChevronDown size={15} style={{ position: 'absolute', right: 10, pointerEvents: 'none', color: '#CBD5E1' }} />
               </div>
             ) : (
-              <h1 style={{ fontSize: 21, fontWeight: 800, letterSpacing: '-0.02em', margin: 0, color: '#F8FAFC' }}>
+              <div style={{ fontSize: 18, fontWeight: 800, letterSpacing: '-0.01em' }}>
                 {activePlant?.plantName || 'Mi Planta Solar'}
-              </h1>
+              </div>
             )}
 
             <span style={{
               display: 'inline-flex', alignItems: 'center', gap: 6,
-              padding: '5px 11px', borderRadius: 99, fontSize: 11.5, fontWeight: 600,
-              background: isHealthy ? 'rgba(52, 211, 153, 0.10)' : 'rgba(251, 191, 36, 0.12)',
-              color: isHealthy ? '#6EE7B7' : '#FDE68A',
-              border: `1px solid ${isHealthy ? 'rgba(52, 211, 153, 0.24)' : 'rgba(251, 191, 36, 0.28)'}`,
+              padding: '5px 11px', borderRadius: 99, fontSize: 11, fontWeight: 700,
+              background: isHealthy ? 'rgba(88,174,50,0.20)' : 'rgba(245,185,20,0.22)',
+              color: isHealthy ? '#86EFAC' : '#FDE047',
+              border: `1px solid ${isHealthy ? 'rgba(134,239,172,0.35)' : 'rgba(253,224,71,0.35)'}`,
+              backdropFilter: 'blur(8px)',
             }}>
               {isHealthy ? <CheckCircle2 size={12} /> : <AlertTriangle size={12} />}
-              {isHealthy ? 'Operando óptimo · SOLGER O&M' : 'Revisión O&M en curso'}
+              {isHealthy ? 'Operando óptimo · SOLGER O&M' : 'Equipo SOLGER revisando novedad'}
             </span>
           </div>
 
-          {/* Hero Financiero + Barra de Cobertura Solar */}
+          {/* Hero Económico Glassmorphism */}
           {tab === 'energia' && (
             <div style={{
-              ...glassCardStyle,
-              marginTop: 16,
-              padding: '20px 22px',
-              background: 'linear-gradient(145deg, rgba(14, 24, 42, 0.88) 0%, rgba(11, 28, 38, 0.82) 100%)',
+              marginTop: 18,
+              padding: '18px 20px',
+              borderRadius: 18,
+              background: 'linear-gradient(135deg, rgba(255,255,255,0.09) 0%, rgba(36,165,174,0.16) 100%)',
+              border: '1px solid rgba(255,255,255,0.16)',
+              backdropFilter: 'blur(14px)',
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+              gap: 16,
             }}>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 20, alignItems: 'center' }}>
-                <div>
-                  <div style={{ fontSize: 11, fontWeight: 700, color: '#94A3B8', textTransform: 'uppercase', letterSpacing: '0.07em' }}>
-                    Ahorro mes vigente · Día {metrics.todayDay} de {metrics.daysInMonth}
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', gap: 10, marginTop: 6 }}>
-                    <span style={{ fontSize: 33, fontWeight: 800, color: '#FFFFFF', fontVariantNumeric: 'tabular-nums', letterSpacing: '-0.03em' }}>
-                      {fmtCOP(metrics.savingsNow)}
-                    </span>
-                    <span style={{
-                      fontSize: 11.5, fontWeight: 600, color: '#5EEAD4',
-                      padding: '2px 8px', borderRadius: 6,
-                      background: 'rgba(45, 212, 191, 0.10)', border: '1px solid rgba(45, 212, 191, 0.22)',
-                      fontVariantNumeric: 'tabular-nums',
-                    }}>
-                      Cierre est. {fmtCOP(metrics.savingsProj)}
-                    </span>
-                  </div>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 10.5, fontWeight: 700, color: '#94A3B8', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                  <Sparkles size={12} color="#5EEAD4" />
+                  Ahorro mes vigente ({metrics.todayDay} de {metrics.daysInMonth} d)
                 </div>
-
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  <div style={{ fontSize: 11, fontWeight: 700, color: '#94A3B8', textTransform: 'uppercase', letterSpacing: '0.07em' }}>
-                    Anticipo recibo estimado
-                  </div>
-                  <div style={{ fontSize: 25, fontWeight: 800, color: metrics.billEstProj > 0 ? '#FDE68A' : '#6EE7B7', fontVariantNumeric: 'tabular-nums', letterSpacing: '-0.02em' }}>
-                    {metrics.billEstProj > 0 ? fmtCOP(metrics.billEstProj) : `A favor ${fmtCOP(-metrics.billEstProj)}`}
-                  </div>
-                  <div style={{ fontSize: 12, color: '#94A3B8' }}>
-                    Sin sistema solar pagarías <strong style={{ color: '#E2E8F0', fontVariantNumeric: 'tabular-nums' }}>{fmtCOP(metrics.billNoSolarProj)}</strong>
-                  </div>
+                <div style={{ fontSize: 30, fontWeight: 900, color: '#FFFFFF', marginTop: 4, fontVariantNumeric: 'tabular-nums', letterSpacing: '-0.02em' }}>
+                  {fmtCOP(metrics.savingsNow)}
+                </div>
+                <div style={{ fontSize: 12, color: '#5EEAD4', marginTop: 2 }}>
+                  Proyección cierre: <strong>{fmtCOP(metrics.savingsProj)}</strong>
                 </div>
               </div>
 
-              {/* Barra de Cobertura Solar */}
-              <div style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid rgba(255,255,255,0.08)' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, marginBottom: 7 }}>
-                  <span style={{ color: '#CBD5E1', fontWeight: 600 }}>Cobertura solar de tu consumo ({metrics.monthLabel})</span>
-                  <strong style={{ color: '#6EE7B7', fontVariantNumeric: 'tabular-nums' }}>{metrics.solarCovPct}% cubierto por el sol</strong>
+              <div style={{ borderLeft: '1px solid rgba(255,255,255,0.14)', paddingLeft: 16 }}>
+                <div style={{ fontSize: 10.5, fontWeight: 700, color: '#94A3B8', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                  Anticipo recibo estimado
                 </div>
-                <div style={{ height: 6, borderRadius: 99, background: 'rgba(255,255,255,0.08)', overflow: 'hidden' }}>
-                  <div style={{
-                    width: `${Math.min(100, Math.max(0, metrics.solarCovPct))}%`,
-                    height: '100%',
-                    borderRadius: 99,
-                    background: 'linear-gradient(90deg, #34D399 0%, #2DD4BF 100%)',
-                    transition: 'width 0.5s ease',
-                  }} />
+                <div style={{ fontSize: 23, fontWeight: 800, color: metrics.billEstProj > 0 ? '#FDE68A' : '#86EFAC', marginTop: 4, fontVariantNumeric: 'tabular-nums' }}>
+                  {metrics.billEstProj > 0 ? fmtCOP(metrics.billEstProj) : `A favor ${fmtCOP(-metrics.billEstProj)}`}
+                </div>
+                <div style={{ fontSize: 11.5, color: '#CBD5E1', marginTop: 2 }}>
+                  Sin sistema solar pagarías ~<strong>{fmtCOP(metrics.billNoSolarProj)}</strong>
                 </div>
               </div>
             </div>
@@ -558,178 +622,151 @@ export default function ClientPortal({ adminPreview = false }: { adminPreview?: 
         </div>
       </div>
 
-      {/* ── Contenido Principal Dark-Glass ── */}
-      <div style={{ position: 'relative', zIndex: 2, maxWidth: 960, margin: '0 auto', padding: '0 18px' }}>
+      {/* ── Contenido Principal sobre el Canvas Animado ── */}
+      <div style={{ position: 'relative', zIndex: 2, maxWidth: 960, margin: '6px auto 0', padding: '0 16px' }}>
         {tab === 'energia' ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            {/* Bento 4 KPIs (2x2 móvil, 4x1 desktop) */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(158px, 1fr))', gap: 10 }}>
-              {[
-                { label: 'Generado Mes', val: fmtEnergy(metrics.genSum), sub: `${metrics.selfRatePct}% autoconsumo`, accent: '#FBBF24' },
-                { label: 'Comprado a Red', val: fmtEnergy(metrics.buySum), sub: `Consumo ${fmtEnergy(metrics.loadSum)}`, accent: '#94A3B8' },
-                { label: 'Generación Hoy', val: fmtEnergy(metrics.dayP), sub: `Exportado ${fmtEnergy(metrics.expToday)}`, accent: '#2DD4BF' },
-                { label: 'CO₂ Evitado', val: `${fmt(metrics.totalCo2Tons, 1)} t`, sub: 'Acumulado UPME', accent: '#34D399' },
-              ].map((k) => (
-                <div key={k.label} style={{ ...glassCardStyle, padding: '14px 16px', borderRadius: 15 }}>
-                  <div style={{ fontSize: 11, fontWeight: 600, color: '#94A3B8', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                    {k.label}
-                  </div>
-                  <div style={{ fontSize: 20, fontWeight: 800, color: '#F8FAFC', marginTop: 4, fontVariantNumeric: 'tabular-nums' }}>
-                    {k.val}
-                  </div>
-                  <div style={{ fontSize: 11.5, color: k.accent, marginTop: 2, fontWeight: 500, fontVariantNumeric: 'tabular-nums' }}>
-                    {k.sub}
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {/* Bloque 2: Balance CREG 174 (Barras de Proporción + Ledger Contable) */}
-            <div style={{ ...glassCardStyle, padding: '18px 20px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
+            {/* Bloque 2: Flujo Visual CREG 174 Fácil de Entender */}
+            <div className="card" style={{ padding: '18px 20px', borderRadius: 18, background: 'rgba(255,255,255,0.94)', backdropFilter: 'blur(14px)', boxShadow: '0 10px 30px rgba(0,0,0,0.22)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
                 <div>
-                  <div style={{ fontSize: 13, fontWeight: 700, color: '#F8FAFC', letterSpacing: '-0.01em' }}>
-                    Balance de Energía y Cruce CREG 174
+                  <div style={{ fontSize: 12.5, fontWeight: 800, color: BRAND.text, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                    ¿Cómo funciona tu energía este mes? (CREG 174)
                   </div>
-                  <div style={{ fontSize: 11.5, color: '#94A3B8', marginTop: 2 }}>
+                  <div style={{ fontSize: 11.5, color: BRAND.muted, marginTop: 2 }}>
                     Mes vigente ({metrics.monthLabel}) — del día 1 al {metrics.todayDay}
                   </div>
                 </div>
-                <span style={{ fontSize: 11.5, color: '#5EEAD4', fontWeight: 600 }}>
-                  Autoconsumo directo: {fmtEnergy(metrics.selfSum)}
+                <span style={{
+                  fontSize: 11.5, fontWeight: 800, padding: '4px 10px', borderRadius: 99,
+                  background: BRAND.greenL, color: BRAND.greenD,
+                }}>
+                  {metrics.solarCovPct}% cubierto por el sol
                 </span>
               </div>
 
-              {/* Barra apilada de destino solar */}
-              <div style={{ marginBottom: 16 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, color: '#CBD5E1', marginBottom: 6 }}>
-                  <span>Destino de tu generación solar</span>
-                  <strong style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtEnergy(metrics.genSum)}</strong>
+              {/* Flujo de 3 pasos claro: Generado -> Reparto -> Liquidación CREG 174 */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
+                {/* Paso 1: Entradas */}
+                <div style={{ padding: 12, borderRadius: 12, background: '#FAFBFD', border: `1px solid ${BRAND.border}`, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ fontSize: 10.5, fontWeight: 700, color: BRAND.muted, textTransform: 'uppercase' }}>1. Fuentes de Energía</div>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 10px', borderRadius: 9, background: 'rgba(245,185,20,0.10)', border: '1px solid rgba(245,185,20,0.28)' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, color: '#B45309' }}>
+                      <Sun size={14} /> Tu Planta Solar
+                    </span>
+                    <strong style={{ fontSize: 14, color: BRAND.text }}>{fmtEnergy(metrics.genSum)}</strong>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 10px', borderRadius: 9, background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.22)' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, color: '#DC2626' }}>
+                      <ShoppingCart size={14} /> Comprado a Red
+                    </span>
+                    <strong style={{ fontSize: 14, color: BRAND.text }}>{fmtEnergy(metrics.buySum)}</strong>
+                  </div>
                 </div>
-                <div style={{ height: 10, borderRadius: 99, overflow: 'hidden', display: 'flex', background: 'rgba(255,255,255,0.06)' }}>
-                  <div style={{ width: `${genSelfW}%`, background: '#34D399' }} title="Autoconsumo directo" />
-                  <div style={{ width: `${genExc1W}%`, background: '#2DD4BF' }} title="Excedentes Tipo 1" />
-                  <div style={{ width: `${genExc2W}%`, background: '#FBBF24' }} title="Excedentes Tipo 2" />
-                </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14, marginTop: 8, fontSize: 11, color: '#94A3B8' }}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                    <span style={{ width: 8, height: 8, borderRadius: 2, background: '#34D399' }} /> Autoconsumo ({genSelfW}%)
-                  </span>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                    <span style={{ width: 8, height: 8, borderRadius: 2, background: '#2DD4BF' }} /> Exc. Tipo 1 ({genExc1W}%)
-                  </span>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                    <span style={{ width: 8, height: 8, borderRadius: 2, background: '#FBBF24' }} /> Exc. Tipo 2 ({genExc2W}%)
-                  </span>
-                </div>
-              </div>
 
-              {/* Ledger Contable CREG 174 */}
-              <div style={{
-                borderRadius: 12,
-                background: 'rgba(255, 255, 255, 0.03)',
-                border: '1px solid rgba(255, 255, 255, 0.07)',
-                padding: '12px 14px',
-                display: 'grid',
-                gap: 8,
-                fontSize: 12.5,
-                fontVariantNumeric: 'tabular-nums',
-              }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', color: '#CBD5E1' }}>
-                  <span>Energía importada de red</span>
-                  <strong>{fmtEnergy(metrics.buySum)}</strong>
+                {/* Paso 2: Tu Consumo y Autoconsumo */}
+                <div style={{ padding: 12, borderRadius: 12, background: '#FAFBFD', border: `1px solid ${BRAND.border}`, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ fontSize: 10.5, fontWeight: 700, color: BRAND.muted, textTransform: 'uppercase' }}>2. Uso en tu Negocio</div>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 10px', borderRadius: 9, background: 'rgba(88,174,50,0.10)', border: '1px solid rgba(88,174,50,0.28)' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, color: BRAND.greenD }}>
+                      <Home size={14} /> Consumo Total
+                    </span>
+                    <strong style={{ fontSize: 14, color: BRAND.text }}>{fmtEnergy(metrics.loadSum)}</strong>
+                  </div>
+                  <div style={{ fontSize: 11.5, color: BRAND.muted, lineHeight: 1.45, padding: '2px 4px' }}>
+                    <ArrowRight size={11} style={{ display: 'inline', verticalAlign: '-1px', color: BRAND.greenD }} />{' '}
+                    <strong style={{ color: BRAND.greenD }}>{fmtEnergy(metrics.selfSum)}</strong> ({metrics.selfRatePct}% de tu sol) los consumiste directo sin pasar por el medidor de red.
+                  </div>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', color: '#CBD5E1' }}>
-                  <span>(−) Excedentes Tipo 1 (Permuta 1:1)</span>
-                  <strong style={{ color: '#2DD4BF' }}>−{fmtEnergy(metrics.exc1)}</strong>
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', color: '#CBD5E1' }}>
-                  <span>Excedentes Tipo 2 (Venta a bolsa XM)</span>
-                  <strong style={{ color: '#FBBF24' }}>{fmtEnergy(metrics.exc2)}</strong>
-                </div>
-                <div style={{
-                  display: 'flex', justifyContent: 'space-between',
-                  paddingTop: 8, borderTop: '1px solid rgba(255,255,255,0.08)',
-                  fontSize: 13.5, fontWeight: 700,
-                }}>
-                  <span style={{ color: '#F8FAFC' }}>Neto facturable en kWh</span>
-                  <span style={{ color: metrics.netBuy > 0 ? '#FCA5A5' : '#6EE7B7' }}>{fmtEnergy(metrics.netBuy)}</span>
+
+                {/* Paso 3: Cruce CREG 174 (Tipo 1 / Tipo 2 / Neto) */}
+                <div style={{ padding: 12, borderRadius: 12, background: 'rgba(36,165,174,0.06)', border: `1px solid rgba(36,165,174,0.26)`, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div style={{ fontSize: 10.5, fontWeight: 700, color: BRAND.teal, textTransform: 'uppercase' }}>3. Cruce en Factura (CREG 174)</div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+                    <span style={{ color: BRAND.muted }}>Excedentes Tipo 1 (Permuta 1:1):</span>
+                    <strong style={{ color: BRAND.greenD }}>{fmtEnergy(metrics.exc1)}</strong>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+                    <span style={{ color: BRAND.muted }}>Excedentes Tipo 2 (Venta bolsa):</span>
+                    <strong style={{ color: BRAND.teal }}>{fmtEnergy(metrics.exc2)}</strong>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, paddingTop: 6, borderTop: `1px solid ${BRAND.border}` }}>
+                    <span style={{ fontWeight: 700, color: BRAND.text }}>Neto a pagar en kWh:</span>
+                    <strong style={{ color: metrics.netBuy > 0 ? BRAND.red : BRAND.greenD }}>{fmtEnergy(metrics.netBuy)}</strong>
+                  </div>
                 </div>
               </div>
             </div>
 
-            {/* Bloque 3: Curva Solar de Hoy (Dark-Glass) */}
-            <div style={{ ...glassCardStyle, padding: '18px 20px' }}>
+            {/* Bloque 3: Curva Solar de Hoy (05:00 - 19:00) idéntica a Detalle de Planta */}
+            <div className="card" style={{ padding: '18px 20px', borderRadius: 18, background: 'rgba(255,255,255,0.94)', backdropFilter: 'blur(14px)', boxShadow: '0 10px 30px rgba(0,0,0,0.22)' }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <Sun size={16} color="#FBBF24" />
+                <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                  <Sun size={16} color={BRAND.gold} />
                   <div>
-                    <div style={{ fontSize: 13.5, fontWeight: 700, color: '#F8FAFC' }}>
+                    <div style={{ fontSize: 13.5, fontWeight: 800, color: BRAND.text }}>
                       Producción solar de hoy — {fmtEnergy(metrics.dayP)}
                     </div>
-                    <div style={{ fontSize: 11, color: '#94A3B8' }}>
+                    <div style={{ fontSize: 11, color: BRAND.muted }}>
                       Potencia activa horaria (05:00 a 19:00) · Generación FV, Autoconsumo y Red
                     </div>
                   </div>
                 </div>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.5, fontWeight: 600, color: '#6EE7B7' }}>
-                  <Leaf size={12} /> {fmt(metrics.totalCo2Tons, 1)} t CO₂
+                <span style={{
+                  display: 'inline-flex', alignItems: 'center', gap: 5,
+                  fontSize: 11.5, fontWeight: 700, padding: '4px 10px', borderRadius: 99,
+                  background: BRAND.greenL, color: BRAND.greenD,
+                }}>
+                  <Leaf size={12} /> {fmt(metrics.totalCo2Tons, 1)} t CO₂ evitadas
                 </span>
               </div>
 
-              <div style={{ width: '100%', height: 220 }}>
+              <div style={{ width: '100%', height: 230 }}>
                 <ResponsiveContainer>
                   <AreaChart data={daySeries} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
                     <defs>
                       <linearGradient id="clientGenGrad" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#FBBF24" stopOpacity={0.34} />
-                        <stop offset="95%" stopColor="#FBBF24" stopOpacity={0.01} />
+                        <stop offset="5%" stopColor={BRAND.gold} stopOpacity={0.38} />
+                        <stop offset="95%" stopColor={BRAND.gold} stopOpacity={0.02} />
                       </linearGradient>
                       <linearGradient id="clientSelfGrad" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#34D399" stopOpacity={0.28} />
-                        <stop offset="95%" stopColor="#34D399" stopOpacity={0.01} />
+                        <stop offset="5%" stopColor={BRAND.green} stopOpacity={0.28} />
+                        <stop offset="95%" stopColor={BRAND.green} stopOpacity={0.02} />
                       </linearGradient>
                     </defs>
-                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" vertical={false} />
-                    <XAxis dataKey="time" tick={{ fontSize: 10.5, fill: '#64748B' }} axisLine={false} tickLine={false} interval={2} />
-                    <YAxis tick={{ fontSize: 10.5, fill: '#64748B' }} axisLine={false} tickLine={false} unit=" kW" />
+                    <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                    <XAxis dataKey="time" tick={{ fontSize: 10.5, fill: BRAND.muted }} interval={2} />
+                    <YAxis tick={{ fontSize: 10.5, fill: BRAND.muted }} unit=" kW" />
                     <Tooltip
-                      contentStyle={{
-                        borderRadius: 12,
-                        background: 'rgba(11, 18, 32, 0.94)',
-                        border: '1px solid rgba(255,255,255,0.14)',
-                        color: '#F8FAFC',
-                        fontSize: 12,
-                      }}
+                      contentStyle={{ borderRadius: 10, border: `1px solid ${BRAND.border}`, fontSize: 12 }}
                     />
-                    <Area type="monotone" dataKey="Generación FV" stroke="#FBBF24" strokeWidth={2.2} fill="url(#clientGenGrad)" />
-                    <Area type="monotone" dataKey="Autoconsumo" stroke="#34D399" strokeWidth={2} fill="url(#clientSelfGrad)" />
-                    <Area type="monotone" dataKey="Exportación" stroke="#2DD4BF" strokeWidth={1.7} fill="transparent" />
-                    <Area type="monotone" dataKey="Importación" stroke="#F87171" strokeWidth={1.5} strokeDasharray="4 4" fill="transparent" />
+                    <Area type="monotone" dataKey="Generación FV" stroke={BRAND.gold} strokeWidth={2.5} fill="url(#clientGenGrad)" />
+                    <Area type="monotone" dataKey="Autoconsumo" stroke={BRAND.green} strokeWidth={2} fill="url(#clientSelfGrad)" />
+                    <Area type="monotone" dataKey="Exportación" stroke={BRAND.teal} strokeWidth={1.8} fill="transparent" />
+                    <Area type="monotone" dataKey="Importación" stroke={BRAND.red} strokeWidth={1.6} strokeDasharray="4 4" fill="transparent" />
                   </AreaChart>
                 </ResponsiveContainer>
               </div>
-              <div style={{ display: 'flex', justifyContent: 'center', flexWrap: 'wrap', gap: 16, marginTop: 8, fontSize: 11, color: '#94A3B8' }}>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}><span style={{ width: 10, height: 3, background: '#FBBF24', borderRadius: 2 }} /> Generación FV</span>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}><span style={{ width: 10, height: 3, background: '#34D399', borderRadius: 2 }} /> Autoconsumo</span>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}><span style={{ width: 10, height: 3, background: '#2DD4BF', borderRadius: 2 }} /> Exportación</span>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}><span style={{ width: 10, height: 2, borderTop: '2px dashed #F87171' }} /> Importación Red</span>
+              <div style={{ display: 'flex', justifyContent: 'center', flexWrap: 'wrap', gap: 16, marginTop: 8, fontSize: 11, color: BRAND.muted }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}><span style={{ width: 10, height: 3, background: BRAND.gold, borderRadius: 2 }} /> Generación FV</span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}><span style={{ width: 10, height: 3, background: BRAND.green, borderRadius: 2 }} /> Autoconsumo</span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}><span style={{ width: 10, height: 3, background: BRAND.teal, borderRadius: 2 }} /> Exportación</span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}><span style={{ width: 10, height: 2, borderTop: `2px dashed ${BRAND.red}` }} /> Importación Red</span>
               </div>
             </div>
 
             {/* Bloque 4: Soporte Directo Post-Venta SOLGER */}
-            <div style={{
-              ...glassCardStyle,
-              padding: '15px 18px',
+            <div className="card" style={{
+              padding: '15px 18px', borderRadius: 18,
               display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12,
-              borderColor: 'rgba(45, 212, 191, 0.22)',
+              background: 'rgba(255,255,255,0.94)', backdropFilter: 'blur(14px)', boxShadow: '0 10px 30px rgba(0,0,0,0.22)',
             }}>
               <div>
-                <div style={{ fontSize: 13.5, fontWeight: 700, color: '#F8FAFC' }}>
+                <div style={{ fontSize: 13.5, fontWeight: 800, color: BRAND.text }}>
                   ¿Dudas con tu planta o tu recibo de energía?
                 </div>
-                <div style={{ fontSize: 11.5, color: '#94A3B8', marginTop: 2 }}>
-                  Soporte directo de ingeniería Post-Venta SOLGER.
+                <div style={{ fontSize: 11.5, color: BRAND.muted }}>
+                  Tu sistema cuenta con monitoreo y soporte Post-Venta de ingeniería SOLGER.
                 </div>
               </div>
               <a
@@ -739,7 +776,7 @@ export default function ClientPortal({ adminPreview = false }: { adminPreview?: 
                 style={{
                   display: 'inline-flex', alignItems: 'center', gap: 6,
                   padding: '9px 16px', borderRadius: 10, fontSize: 12.5, fontWeight: 700,
-                  background: '#2DD4BF', color: '#05131A', textDecoration: 'none',
+                  background: '#172033', color: '#FFFFFF', textDecoration: 'none',
                 }}
               >
                 <MessageCircle size={14} /> Hablar con SOLGER <ArrowUpRight size={13} />
@@ -747,22 +784,21 @@ export default function ClientPortal({ adminPreview = false }: { adminPreview?: 
             </div>
           </div>
         ) : (
-          <div style={{ background: '#FFFFFF', borderRadius: 18, padding: '18px', boxShadow: '0 14px 36px rgba(0,0,0,0.35)' }}>
+          <div style={{ background: 'rgba(255,255,255,0.95)', backdropFilter: 'blur(14px)', borderRadius: 18, padding: '18px', boxShadow: '0 10px 30px rgba(0,0,0,0.22)' }}>
             <InvoicePage readOnly hideHeader clientPlantCodes={clientScopedCodes} />
           </div>
         )}
       </div>
 
-      {/* ── Dock Inferior Oscuro Translúcido (2 Tabs Nativos) ── */}
+      {/* ── Barra Inferior Tipo App Móvil (2 Tabs Limpios) ── */}
       <div style={{
         position: 'fixed',
         bottom: 0,
         left: 0,
         right: 0,
-        background: 'rgba(7, 11, 18, 0.86)',
-        backdropFilter: 'blur(20px) saturate(160%)',
-        WebkitBackdropFilter: 'blur(20px) saturate(160%)',
-        borderTop: '1px solid rgba(255, 255, 255, 0.08)',
+        background: 'rgba(255,255,255,0.95)',
+        backdropFilter: 'blur(12px)',
+        borderTop: `1px solid ${BRAND.border}`,
         padding: '8px 16px calc(env(safe-area-inset-bottom, 0px) + 8px)',
         zIndex: 50,
       }}>
@@ -771,11 +807,10 @@ export default function ClientPortal({ adminPreview = false }: { adminPreview?: 
             onClick={() => setTab('energia')}
             style={{
               display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3,
-              padding: '7px 10px', borderRadius: 12, border: 'none', cursor: 'pointer',
-              background: tab === 'energia' ? 'rgba(45, 212, 191, 0.14)' : 'transparent',
-              color: tab === 'energia' ? '#2DD4BF' : '#94A3B8',
-              fontWeight: tab === 'energia' ? 700 : 500, fontSize: 11.5,
-              transition: 'all 0.18s ease',
+              padding: '6px 10px', borderRadius: 12, border: 'none', cursor: 'pointer',
+              background: tab === 'energia' ? `${BRAND.teal}16` : 'transparent',
+              color: tab === 'energia' ? BRAND.teal : BRAND.muted,
+              fontWeight: tab === 'energia' ? 800 : 600, fontSize: 11.5,
             }}
           >
             <Zap size={18} />
@@ -785,11 +820,10 @@ export default function ClientPortal({ adminPreview = false }: { adminPreview?: 
             onClick={() => setTab('facturas')}
             style={{
               display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3,
-              padding: '7px 10px', borderRadius: 12, border: 'none', cursor: 'pointer',
-              background: tab === 'facturas' ? 'rgba(45, 212, 191, 0.14)' : 'transparent',
-              color: tab === 'facturas' ? '#2DD4BF' : '#94A3B8',
-              fontWeight: tab === 'facturas' ? 700 : 500, fontSize: 11.5,
-              transition: 'all 0.18s ease',
+              padding: '6px 10px', borderRadius: 12, border: 'none', cursor: 'pointer',
+              background: tab === 'facturas' ? `${BRAND.green}16` : 'transparent',
+              color: tab === 'facturas' ? BRAND.greenD : BRAND.muted,
+              fontWeight: tab === 'facturas' ? 800 : 600, fontSize: 11.5,
             }}
           >
             <Receipt size={18} />
